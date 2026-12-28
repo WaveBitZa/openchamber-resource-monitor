@@ -1,5 +1,7 @@
 # System Monitor for OpenChamber
 
+> **This project is no longer maintained.** The repository is archived and read-only. Existing installations keep working, but there will be no further updates.
+
 An [OpenChamber](https://github.com/openchamber/openchamber) extension that shows how busy the machine running OpenChamber is: CPU, memory, GPU and disks.
 
 <p>
