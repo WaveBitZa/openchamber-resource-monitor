@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.1
+
+- The update speed now also holds when OpenChamber is open in a second window or on another device. A window that was open before the change kept asking for the old speed and slowed the others down to it. All windows now follow the saved setting, without reloading.
+- The lists of programs update at the chosen speed too, up to once a second. They used to skip every other update.
+- No update is skipped or shown late any more.
+
 ## 2.3.0
 
 - New setting: how often everything updates, from 50 ms to 10 seconds. It is in Settings → Extensions → Resource Monitor (OpenChamber 2.11.1 or newer).

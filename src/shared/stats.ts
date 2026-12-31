@@ -82,6 +82,9 @@ export type Platform = 'darwin' | 'linux' | 'win32' | 'other';
 
 export type Stats = {
   sampledAt: number;
+  /** The pace everything is measured at, and how long until the next reading. */
+  interval: number;
+  nextIn: number;
   environment: { platform: Platform; container: boolean };
   cpu: CpuStats | Unavailable;
   memory: MemoryStats | Unavailable;
@@ -125,8 +128,8 @@ export const AVERAGE_MS = 250;
 export const COSTLY_INTERVAL_MS = 500;
 export const IDLE_STOP_MS = 30_000;
 export const DISK_INTERVAL_MS = 30_000;
-/** Listing every process is the dearest reading: every other tick, and never more than once a second. */
-export const programsInterval = (intervalMs: number): number => Math.max(1_000, 2 * intervalMs);
+/** Listing every process is the dearest reading: never more than once a second. */
+export const programsInterval = (intervalMs: number): number => Math.max(1_000, intervalMs);
 export const PROGRAMS_SHOWN = 5;
 /** Details stop this long after the last frame that asked for them. */
 export const DETAILS_STOP_MS = 6_000;

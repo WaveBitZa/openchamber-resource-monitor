@@ -25,8 +25,6 @@ export const startFrame = (render: (context: FrameContext) => void): HostClient 
       draw();
     },
     visible: () => document.visibilityState === 'visible',
-    interval: () => interval,
-    now: () => performance.now(),
     schedule: (fn, ms) => {
       const timer = setTimeout(fn, ms);
       return () => clearTimeout(timer);
@@ -45,7 +43,8 @@ export const startFrame = (render: (context: FrameContext) => void): HostClient 
     draw();
   });
 
-  // Arrives at the start and again whenever the user changes it in Settings.
+  // Arrives at the start and again when the user changes it in this window. The
+  // service answers with the pace that counts, so other windows follow as well.
   host.onSettings((settings) => {
     const chosen = intervalFrom(settings[INTERVAL_SETTING]);
     if (chosen === interval) return;

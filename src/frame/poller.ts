@@ -2,7 +2,9 @@ import { SAMPLE_INTERVAL_MS, type Stats } from '../shared/stats.ts';
 import { readStats } from './read-stats.ts';
 
 export const MAX_BACKOFF_MS = 10_000;
-const SHORTEST_PAUSE_MS = 10;
+
+/** Just after the next reading is due, so that every reading is shown once and none is skipped. */
+const pauseAfter = ({ interval, nextIn }: Stats): number => nextIn + Math.min(50, Math.max(10, interval / 20));
 /** Host timeouts in a row before the frame admits the service is gone. */
 export const TIMEOUTS_BEFORE_FAILED = 3;
 
@@ -18,9 +20,6 @@ export type PollerDeps = {
   request: () => Promise<{ status: number; body: string }>;
   onState: (state: PollState) => void;
   visible: () => boolean;
-  /** The pace the user chose. */
-  interval: () => number;
-  now: () => number;
   schedule: (fn: () => void, ms: number) => () => void;
 };
 
@@ -38,6 +37,7 @@ export type Poller = {
 
 export const createPoller = (deps: PollerDeps): Poller => {
   let inFlight = false;
+  let askAgain = false;
   let disposed = false;
   let failures = 0;
   let timeouts = 0;
@@ -69,7 +69,6 @@ export const createPoller = (deps: PollerDeps): Poller => {
     // A hidden frame does not measure; `visibilitychange` asks again.
     if (!deps.visible()) return;
     inFlight = true;
-    const askedAt = deps.now();
     void deps.request().then(
       (response) => {
         inFlight = false;
@@ -89,8 +88,8 @@ export const createPoller = (deps: PollerDeps): Poller => {
           blocked = false;
           deps.onState({ kind: 'ready', stats });
         }
-        // From question to question; a slow connection still gets a breather.
-        next(Math.max(SHORTEST_PAUSE_MS, deps.interval() - (deps.now() - askedAt)));
+        next(askAgain ? 0 : pauseAfter(stats));
+        askAgain = false;
       },
       (error: unknown) => {
         inFlight = false;
@@ -112,6 +111,8 @@ export const createPoller = (deps: PollerDeps): Poller => {
 
   return {
     poll: () => {
+      // Asked while an answer is on its way: that one may still carry the old pace.
+      askAgain = inFlight;
       cancel?.();
       cancel = null;
       poll();

@@ -229,7 +229,7 @@ describe('sampler', () => {
     expect(after.diskSpeeds).toEqual({});
   });
 
-  test('programs are listed every other tick, a hanging list holds nothing up', async () => {
+  test('programs are listed every tick but at most once a second, a hanging list holds nothing up', async () => {
     const h = harness();
     const sampler = createSampler(h.deps);
     await sampler.stats(true);
@@ -237,8 +237,16 @@ describe('sampler', () => {
       await h.advance(SAMPLE_INTERVAL_MS);
       await sampler.stats(true);
     }
-    expect(h.calls.programs).toBeLessThanOrEqual(6);
+    expect(h.calls.programs).toBeGreaterThanOrEqual(9);
+    const before = h.calls.programs;
+    for (let index = 0; index < 20; index++) {
+      await h.advance(500);
+      await sampler.stats(true, 500);
+    }
+    expect(h.calls.programs - before).toBeGreaterThanOrEqual(9);
+    expect(h.calls.programs - before).toBeLessThanOrEqual(11);
     h.deps.details.programs = () => new Promise(() => undefined);
+    await sampler.stats(true);
     const cpuBefore = h.calls.cpu;
     await h.advance(SAMPLE_INTERVAL_MS * 2);
     await sampler.stats(true);

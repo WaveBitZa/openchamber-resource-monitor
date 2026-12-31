@@ -35,6 +35,7 @@ The preview only polls while its tab is visible, like inside OpenChamber.
 - Every new source gets a pure parser and a fixture with real output. Strip serial numbers and other identifiers from fixtures.
 - Windows counters are read raw through `PerformanceCounterCategory.ReadCategory()`, never through WMI classes in a loop: those keep `WmiPrvSE` busy. No `Add-Type`, P/Invoke, drivers or administrator rights.
 - The user can choose 50 ms (`contributes.settings`, passed as `?interval=`). A source that starts a program goes through `unhurried()`, and anything counted between two readings through `createBaseline()` (`pace.ts`).
+- One service serves every open window and device, and a window that was open already is not told of a changed setting. The service reads the saved pace itself (`chosen-pace.ts`) and answers with `interval` and `nextIn`; never let one request change the pace for the others.
 - Collectors never throw into the sampler; one failing source must not hide the others.
 - The service runs with a minimal environment (PATH, HOME, temp, locale, Windows system variables). Call system tools by absolute path first, then the bare name. Windows PowerShell hangs when `PSModulePath` is unset or only the system folder, so always start it through `powerShellEnv()` (it sets it empty); `scripts/smoke.mjs` uses the exact variable list OpenChamber passes.
 - Frames are classic IIFE bundles in a sandboxed iframe: no network, no ESM, no Node APIs. Talk to the service only through `host.serviceRequest`.

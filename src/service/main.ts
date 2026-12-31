@@ -8,6 +8,7 @@ import { createDetailsCollector } from './collectors/details.ts';
 import { createGpuCollector } from './collectors/gpu.ts';
 import { createHelper } from './collectors/windows.ts';
 import { currentPlatform, detectContainer } from './env.ts';
+import { createChosenPace, readSavedPace } from './chosen-pace.ts';
 import { createSampler } from './sampler.ts';
 import { intervalFrom } from '../shared/stats.ts';
 
@@ -22,6 +23,8 @@ const platform = currentPlatform();
 const container = await detectContainer(platform);
 const now = () => Date.now();
 const helper = platform === 'win32' ? createHelper() : null;
+
+const chosenPace = createChosenPace(() => readSavedPace(process.env), now);
 
 const sampler = createSampler({
   now,
@@ -55,7 +58,9 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (pathname === '/stats' && req.method === 'GET') {
-    sampler.stats(searchParams.get('details') === '1', intervalFrom(searchParams.get('interval'))).then(
+    chosenPace(intervalFrom(searchParams.get('interval'))).then(
+      (interval) => sampler.stats(searchParams.get('details') === '1', interval),
+    ).then(
       (stats) => send(res, 200, stats),
       () => send(res, 503, { error: 'not-ready' }),
     );

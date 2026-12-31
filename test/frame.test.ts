@@ -6,8 +6,10 @@ import { isStats, readStats } from '../src/frame/read-stats.ts';
 import { format, LOCALES, messagesFor, resolveLocale } from '../src/i18n/messages.ts';
 import { levelForPercent, type Stats } from '../src/shared/stats.ts';
 
-const stats = (sampledAt: number): Stats => ({
+const stats = (sampledAt: number, interval = 2_000, nextIn = 1_500): Stats => ({
   sampledAt,
+  interval,
+  nextIn,
   environment: { platform: 'linux', container: false },
   cpu: { status: 'ok', total: 5, perCore: [5], load: null, cores: 1, limitCores: null, model: null, temperature: null },
   memory: { status: 'ok', used: 1, total: 2, swapUsed: null, swapTotal: null },
@@ -33,8 +35,6 @@ const pollerHarness = () => {
   const scheduled: number[] = [];
   let answers: (() => Promise<{ status: number; body: string }>)[] = [];
   let visible = true;
-  let interval = 2000;
-  let clock = 0;
   const poller = createPoller({
     request: () => {
       const next = answers.shift();
@@ -43,8 +43,6 @@ const pollerHarness = () => {
     },
     onState: (state) => states.push(state),
     visible: () => visible,
-    interval: () => interval,
-    now: () => clock,
     schedule: (_fn, ms) => {
       scheduled.push(ms);
       return () => undefined;
@@ -56,8 +54,6 @@ const pollerHarness = () => {
     scheduled,
     answer: (fn: () => Promise<{ status: number; body: string }>) => { answers.push(fn); },
     hide: () => { visible = false; },
-    pace: (ms: number) => { interval = ms; },
-    pass: (ms: number) => { clock += ms; },
     reset: () => { answers = []; },
   };
 };
@@ -69,18 +65,26 @@ describe('poller', () => {
     h.poller.poll();
     await flush();
     expect(h.states).toEqual([{ kind: 'ready', stats: stats(10) }]);
-    expect(h.scheduled).toEqual([2000]);
+    expect(h.scheduled).toEqual([1550]);
   });
 
-  test('keeps the chosen pace from question to question', async () => {
+  test('asks just after the next reading, at the pace of the service', async () => {
     const h = pollerHarness();
-    h.pace(50);
-    for (const [took, sampledAt] of [[12, 10], [80, 20]] as const) {
-      h.answer(async () => { h.pass(took); return { status: 200, body: JSON.stringify(stats(sampledAt)) }; });
+    for (const answer of [stats(10, 50, 38), stats(20, 1_000, 1_000), stats(30, 1_000, 0)]) {
+      h.answer(async () => ({ status: 200, body: JSON.stringify(answer) }));
       h.poller.poll();
       await flush();
     }
-    expect(h.scheduled).toEqual([38, 10]);
+    expect(h.scheduled).toEqual([48, 1_050, 50]);
+  });
+
+  test('a setting changed while an answer is on its way asks again at once', async () => {
+    const h = pollerHarness();
+    h.answer(async () => ({ status: 200, body: JSON.stringify(stats(10, 10_000, 10_000)) }));
+    h.poller.poll();
+    h.poller.poll();
+    await flush();
+    expect(h.scheduled).toEqual([0]);
   });
 
   test('drops an answer older than the one shown', async () => {
@@ -128,7 +132,7 @@ describe('poller', () => {
     h.poller.poll();
     await flush();
     expect(h.states.at(-1)).toEqual({ kind: 'ready', stats: stats(1) });
-    expect(h.scheduled.at(-1)).toBe(2000);
+    expect(h.scheduled.at(-1)).toBe(1550);
   });
 
   test('a hidden frame does not ask', async () => {

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
+import { createChosenPace, readSavedPace } from '../src/service/chosen-pace.ts';
 import { createBaseline, unhurried } from '../src/service/collectors/pace.ts';
 
 describe('unhurried', () => {
@@ -35,6 +36,64 @@ describe('unhurried', () => {
       expect(await read()).toBe(expected);
       clock += 2_000;
     }
+  });
+});
+
+describe('the chosen pace', () => {
+  test('a window that still asks for the old pace holds nobody back', async () => {
+    let clock = 0;
+    let saved = 2_000;
+    const pace = createChosenPace(async () => saved, () => clock);
+    expect(await pace(2_000)).toBe(2_000);
+    clock = 100;
+    saved = 1_000;
+    expect(await pace(1_000)).toBe(1_000);
+    for (clock = 500; clock < 20_000; clock += 500) {
+      expect(await pace(2_000)).toBe(1_000);
+      expect(await pace(1_000)).toBe(1_000);
+    }
+  });
+
+  test('a change made on another device is noticed', async () => {
+    let clock = 0;
+    let saved = 2_000;
+    const pace = createChosenPace(async () => saved, () => clock);
+    await pace(2_000);
+    saved = 500;
+    clock = 2_000;
+    expect(await pace(2_000)).toBe(500);
+  });
+
+  test('without the setting the fastest window counts, until it is gone', async () => {
+    let clock = 0;
+    const pace = createChosenPace(async () => null, () => clock);
+    expect(await pace(2_000)).toBe(2_000);
+    expect(await pace(1_000)).toBe(1_000);
+    clock = 2_000;
+    expect(await pace(2_000)).toBe(1_000);
+    clock = 4_000;
+    expect(await pace(2_000)).toBe(2_000);
+  });
+
+  test('reads the setting from OpenChamber, and lives without', async () => {
+    let answer: unknown = { result: { settings: { 'update-interval': '1000' } } };
+    const seen: unknown[] = [];
+    const host = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: async (request) => {
+        seen.push([new URL(request.url).pathname, request.headers.get('authorization'), await request.json()]);
+        return Response.json(answer);
+      },
+    });
+    const env = { OPENCHAMBER_HOST_CALLBACK_URL: `http://127.0.0.1:${host.port}/`, OPENCHAMBER_SERVICE_TOKEN: 'secret' };
+    expect(await readSavedPace(env)).toBe(1_000);
+    expect(seen).toEqual([['/service/call', 'Bearer secret', { method: 'settings.read', input: {} }]]);
+    answer = { result: { settings: {} } };
+    expect(await readSavedPace(env)).toBeNull();
+    await host.stop(true);
+    expect(await readSavedPace(env)).toBeNull();
+    expect(await readSavedPace({})).toBeNull();
   });
 });
 

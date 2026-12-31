@@ -104,7 +104,7 @@ export const createSampler = (deps: SamplerDeps): Sampler => {
   let interval = SAMPLE_INTERVAL_MS;
   let cancelTimer: (() => void) | null = null;
   let first: Promise<void> | null = null;
-  let snapshot: Stats | null = null;
+  let snapshot: Omit<Stats, 'interval' | 'nextIn'> | null = null;
   let cpu = freshSource<CpuStats>();
   let memory = freshSource<MemoryStats>();
   let gpu = freshSource<GpuStats>();
@@ -180,7 +180,8 @@ export const createSampler = (deps: SamplerDeps): Sampler => {
     if (!programsBusy && now >= programsDueAt && due(programs, now)) {
       programsBusy = true;
       // A load needs two readings; the second follows on the next tick.
-      programsDueAt = programsRead ? now + programsInterval(interval) : now;
+      // Half a tick early, or a timer that fires a little soon would skip a turn.
+      programsDueAt = programsRead ? now + programsInterval(interval) - interval / 2 : now;
       void safely(() => deps.details.programs(cpu.value.status === 'ok' ? cpu.value.limitCores : null)).then((result) => {
         if (current !== generation) return;
         settle(programs, result, deps.now());
@@ -287,7 +288,7 @@ export const createSampler = (deps: SamplerDeps): Sampler => {
       if (!active) first = start();
       if (first) await first;
       if (!snapshot) throw new Error('Sampling stopped before the first reading.');
-      return snapshot;
+      return { ...snapshot, interval, nextIn: Math.min(interval, Math.max(0, snapshot.sampledAt + interval - deps.now())) };
     },
     stop,
     running: () => active,

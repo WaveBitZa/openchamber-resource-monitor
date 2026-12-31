@@ -8,6 +8,7 @@ import os from "node:os";
 var SAMPLE_INTERVAL_MS = 2000;
 var FASTEST_INTERVAL_MS = 50;
 var SLOWEST_INTERVAL_MS = 1e4;
+var INTERVAL_SETTING = "update-interval";
 var intervalFrom = (value) => {
   const ms = Number(value);
   if (!value || !Number.isFinite(ms))
@@ -23,7 +24,7 @@ var AVERAGE_MS = 250;
 var COSTLY_INTERVAL_MS = 500;
 var IDLE_STOP_MS = 30000;
 var DISK_INTERVAL_MS = 30000;
-var programsInterval = (intervalMs) => Math.max(1000, 2 * intervalMs);
+var programsInterval = (intervalMs) => Math.max(1000, intervalMs);
 var PROGRAMS_SHOWN = 5;
 var DETAILS_STOP_MS = 6000;
 var RETRY_UNAVAILABLE_MS = 60000;
@@ -109,7 +110,7 @@ var unhurried = (read, everyMs, now) => {
   let busy = null;
   return () => {
     const age = last ? now() - last.at : Infinity;
-    if (last && age < everyMs)
+    if (last && age < 0.9 * everyMs)
       return Promise.resolve(last.value);
     const at = now();
     busy ??= read().then((value) => {
@@ -118,7 +119,7 @@ var unhurried = (read, everyMs, now) => {
     }).finally(() => {
       busy = null;
     });
-    if (!last || age >= 2 * everyMs)
+    if (!last || age >= 1.5 * everyMs)
       return busy;
     busy.catch(() => {
       return;
@@ -1272,6 +1273,60 @@ var detectContainer = async (platform) => {
   });
 };
 
+// src/service/chosen-pace.ts
+var CHECK_MS = 2000;
+var TIMEOUT_MS = 500;
+var readSavedPace = async (env) => {
+  const base = env.OPENCHAMBER_HOST_CALLBACK_URL;
+  if (!base)
+    return null;
+  try {
+    const response = await fetch(`${base.replace(/\/+$/, "")}/service/call`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.OPENCHAMBER_SERVICE_TOKEN ?? ""}` },
+      body: JSON.stringify({ method: "settings.read", input: {} }),
+      signal: AbortSignal.timeout(TIMEOUT_MS)
+    });
+    if (!response.ok)
+      return null;
+    const body = await response.json();
+    let value = body;
+    for (const key of ["result", "settings", INTERVAL_SETTING]) {
+      if (typeof value !== "object" || value === null)
+        return null;
+      value = Reflect.get(value, key);
+    }
+    return typeof value === "string" ? intervalFrom(value) : null;
+  } catch {
+    return null;
+  }
+};
+var createChosenPace = (readSaved, now) => {
+  const asking = new Map;
+  let saved = null;
+  let checkedAt = -Infinity;
+  let checking = null;
+  return async (asked) => {
+    const at = now();
+    const isNew = !asking.has(asked);
+    asking.set(asked, at);
+    for (const [pace, last] of asking)
+      if (at - last > 2 * pace + 1000)
+        asking.delete(pace);
+    if (isNew || at - checkedAt >= CHECK_MS) {
+      checkedAt = at;
+      checking ??= readSaved().then((value) => {
+        saved = value ?? saved;
+      }).finally(() => {
+        checking = null;
+      });
+    }
+    if (checking)
+      await checking;
+    return saved ?? Math.min(...asking.keys());
+  };
+};
+
 // src/service/sampler.ts
 var PRIME_MS = 500;
 var SHORTEST_PAUSE_MS = 10;
@@ -1383,7 +1438,7 @@ var createSampler = (deps) => {
     }
     if (!programsBusy && now >= programsDueAt && due(programs, now)) {
       programsBusy = true;
-      programsDueAt = programsRead ? now + programsInterval(interval) : now;
+      programsDueAt = programsRead ? now + programsInterval(interval) - interval / 2 : now;
       safely(() => deps.details.programs(cpu.value.status === "ok" ? cpu.value.limitCores : null)).then((result) => {
         if (current !== generation)
           return;
@@ -1496,7 +1551,7 @@ var createSampler = (deps) => {
         await first;
       if (!snapshot)
         throw new Error("Sampling stopped before the first reading.");
-      return snapshot;
+      return { ...snapshot, interval, nextIn: Math.min(interval, Math.max(0, snapshot.sampledAt + interval - deps.now())) };
     },
     stop,
     running: () => active
@@ -1514,6 +1569,7 @@ var platform = currentPlatform();
 var container = await detectContainer(platform);
 var now = () => Date.now();
 var helper = platform === "win32" ? createHelper() : null;
+var chosenPace = createChosenPace(() => readSavedPace(process.env), now);
 var sampler = createSampler({
   now,
   wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -1544,7 +1600,7 @@ var server = http.createServer((req, res) => {
     return;
   }
   if (pathname === "/stats" && req.method === "GET") {
-    sampler.stats(searchParams.get("details") === "1", intervalFrom(searchParams.get("interval"))).then((stats) => send(res, 200, stats), () => send(res, 503, { error: "not-ready" }));
+    chosenPace(intervalFrom(searchParams.get("interval"))).then((interval) => sampler.stats(searchParams.get("details") === "1", interval)).then((stats) => send(res, 200, stats), () => send(res, 503, { error: "not-ready" }));
     return;
   }
   send(res, 404, { error: "not-found" });

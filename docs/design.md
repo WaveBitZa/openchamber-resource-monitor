@@ -18,10 +18,10 @@ The service measures and computes; the frame only draws. One service per OpenCha
 
 - First request primes the CPU baseline, waits 500 ms, measures, then ticks every 2 s.
 - 30 s without a request: stop, end helper processes, drop the history.
-- Programs (every 4 s), disk speeds and the CPU temperature (every 2 s) are "details": measured beside the tick, and only while a frame asks with `?details=1`. They stop 6 s after the last frame closes.
+- Programs, disk speeds and the CPU temperature (at the chosen pace; programs and temperatures at most once a second) are "details": measured beside the tick, and only while a frame asks with `?details=1`. They stop 6 s after the last frame closes.
 - Disks every 30 s. A failing source keeps its last value for two failures and reports `unavailable` on the third; anything unavailable is retried after 60 s.
 
-- The pace is a setting (50 ms to 10 s) that the frame passes along. Below 1 s one nvidia-smi keeps printing (`-lms`) instead of one starting per reading, which costs about 90 ms each; it ends when its output has no reader. Loads and speeds compare with a reading at least 250 ms old, because Windows counts processor time in steps of about 16 ms.
+- The pace is a setting (50 ms to 10 s). The service reads it from OpenChamber, because it serves several windows and devices at once and one that was open already keeps asking for the old pace; where OpenChamber cannot tell, the fastest window counts. The answer says when the next reading is due, and the frame asks just after that. Below 1 s one nvidia-smi keeps printing (`-lms`) instead of one starting per reading, which costs about 90 ms each; it ends when its output has no reader. Loads and speeds compare with a reading at least 250 ms old, because Windows counts processor time in steps of about 16 ms.
 
 ## Sources
 

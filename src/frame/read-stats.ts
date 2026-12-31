@@ -21,7 +21,7 @@ const hasArray = (value: unknown, key: string): boolean =>
   isObject(value) && (field(value, 'status') !== 'ok' || Array.isArray(field(value, key)));
 
 export const isStats = (value: unknown): value is Stats => {
-  if (!isObject(value) || typeof field(value, 'sampledAt') !== 'number') return false;
+  if (!isObject(value) || !['sampledAt', 'interval', 'nextIn'].every((key) => typeof field(value, key) === 'number')) return false;
   const environment = field(value, 'environment');
   const history = field(value, 'history');
   return isObject(environment)

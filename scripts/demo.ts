@@ -7,6 +7,8 @@ const wave = (length: number, middle: number, swing: number, step: number): numb
 
 export const demoStats = (now: number): Stats => ({
   sampledAt: now,
+  interval: 2_000,
+  nextIn: 2_000,
   environment: { platform: 'win32', container: false },
   cpu: {
     status: 'ok', total: 42, cores: 16, limitCores: null, load: null, temperature: 61, model: 'AMD Ryzen 7 7700X 8-Core Processor',

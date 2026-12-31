@@ -6,19 +6,20 @@ import { AVERAGE_MS } from '../../shared/stats.ts';
  * Asks at most every `everyMs`. In between, and while a new answer is on its
  * way, the previous one counts, so a slow source never holds up a fast tick.
  * At a pace where the previous answer would be old, the new one is awaited.
+ * The margins keep a timer that fires a little early or late from skipping a turn.
  */
 export const unhurried = <T>(read: () => Promise<T>, everyMs: number, now: () => number): (() => Promise<T>) => {
   let last: { value: T; at: number } | null = null;
   let busy: Promise<T> | null = null;
   return () => {
     const age = last ? now() - last.at : Infinity;
-    if (last && age < everyMs) return Promise.resolve(last.value);
+    if (last && age < 0.9 * everyMs) return Promise.resolve(last.value);
     const at = now();
     busy ??= read().then((value) => {
       last = { value, at };
       return value;
     }).finally(() => { busy = null; });
-    if (!last || age >= 2 * everyMs) return busy;
+    if (!last || age >= 1.5 * everyMs) return busy;
     busy.catch(() => undefined);
     return Promise.resolve(last.value);
   };
