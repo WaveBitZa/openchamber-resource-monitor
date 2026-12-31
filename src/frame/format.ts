@@ -3,15 +3,15 @@ import type { Disk, Unavailable } from '../shared/stats.ts';
 
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
 
-/** Binary sizes with decimal-looking units, like Finder and Explorer: 17.6 GB. */
-export const formatBytes = (bytes: number, locale: string): string => {
+/** Binary sizes with decimal-looking units, like Finder and Explorer: 17.6 GB, or `short` 18 GB. */
+export const formatBytes = (bytes: number, locale: string, short = false): string => {
   let value = Math.max(0, bytes);
   let unit = 0;
   while (value >= 1024 && unit < UNITS.length - 1) {
     value /= 1024;
     unit += 1;
   }
-  const digits = value >= 100 || unit === 0 ? 0 : 1;
+  const digits = value >= (short ? 10 : 100) || unit === 0 ? 0 : 1;
   return `${new Intl.NumberFormat(locale, { maximumFractionDigits: digits, minimumFractionDigits: digits }).format(value)} ${UNITS[unit]}`;
 };
 

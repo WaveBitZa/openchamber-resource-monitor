@@ -32,9 +32,20 @@ export const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className
   return node;
 };
 
+const SVG = 'http://www.w3.org/2000/svg';
+
+/** A small line drawing of the hardware, drawn in the text's colour. `shapes` is our own markup, never data. */
+export const symbol = (shapes: string): SVGSVGElement => {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('class', 'symbol');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = shapes;
+  return svg;
+};
+
 /** The arrow at the end of a row that opens; the style turns it. */
 export const chevron = (): SVGSVGElement => {
-  const SVG = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(SVG, 'svg');
   svg.setAttribute('viewBox', '0 0 12 12');
   svg.setAttribute('class', 'chevron');

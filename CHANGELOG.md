@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.2
+
+- The name comes first, with a symbol for the hardware, and all percentages line up on the right.
+- The disks tile shows how full the fullest disk is, with its free space beside the name.
+
 ## 2.2.1
 
 - No more scrollbar. OpenChamber gives a section at most 480 px, so when the open tiles no longer fit, the one opened longest ago closes.

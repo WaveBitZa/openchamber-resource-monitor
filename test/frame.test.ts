@@ -173,6 +173,8 @@ describe('i18n', () => {
   test('numbers follow the locale', () => {
     expect(formatBytes(17.56 * 1024 ** 3, 'de')).toBe('17,6 GB');
     expect(formatBytes(17.56 * 1024 ** 3, 'en')).toBe('17.6 GB');
+    expect(formatBytes(17.56 * 1024 ** 3, 'en', true)).toBe('18 GB');
+    expect(formatBytes(3.21 * 1024 ** 3, 'en', true)).toBe('3.2 GB');
     expect(formatBytes(512, 'en')).toBe('512 B');
     expect(formatPercent(47.4, 'en')).toBe('47%');
     expect(formatPercent(14.24, 'en', 1)).toBe('14.2%');

@@ -15,7 +15,7 @@ import {
 } from './format.ts';
 import type { FrameContext } from './host.ts';
 import { sparkline, SPARKLINE_CSS } from './sparkline.ts';
-import { chevron, createMeter, element, toneFor } from './ui.ts';
+import { chevron, createMeter, element, symbol, toneFor } from './ui.ts';
 import {
   busiestGpu,
   diskPercent,
@@ -37,12 +37,14 @@ export const TILES_CSS = `${SPARKLINE_CSS}
 .tile{border-radius:10px;overflow:hidden;background:color-mix(in srgb,var(--oc-fg) 4%,transparent)}
 .tile+.tile{margin-top:6px}
 .tile.open{background:color-mix(in srgb,var(--oc-fg) 9%,transparent)}
-.face{display:block;width:100%;height:60px;margin:0;padding:6px 0 0;border:0;border-radius:10px;font:inherit;text-align:left;cursor:pointer;color:inherit;background:none}
+.face{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;width:100%;height:60px;margin:0;padding:6px 0 0;border:0;border-radius:10px;font:inherit;text-align:left;cursor:pointer;color:inherit;background:none}
 .face:hover{background:color-mix(in srgb,var(--oc-fg) 4%,transparent)}
 .face:focus-visible{outline:1px solid var(--oc-muted);outline-offset:-1px}
-.face-top{display:grid;grid-template-columns:auto auto minmax(0,1fr) 11px;gap:8px;align-items:center;height:22px;padding:0 10px 0 11px}
-.value{font-size:18px;font-weight:600;line-height:1.2;white-space:nowrap}
-.side{overflow:hidden;text-align:right;text-overflow:ellipsis;white-space:nowrap;color:var(--oc-muted);font-size:11.5px}
+.face-top{display:grid;grid-template-columns:15px auto minmax(0,1fr) auto 11px;gap:6px;align-items:center;height:22px;padding:0 9px 0 10px}
+.symbol{width:15px;height:15px;fill:none;stroke:var(--oc-muted);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+.name-of{font-size:13.5px;font-weight:600;white-space:nowrap}
+.value{font-size:16px;font-weight:600;line-height:1.2;text-align:right;white-space:nowrap}
+.side{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--oc-muted);font-size:11.5px}
 .fill{margin:4px 11px 0}
 .fill .oc-sdk-progress,.meter .oc-sdk-progress,.programs .oc-sdk-progress{margin:0}
 .tile .oc-sdk-progress-track{height:5px;background:color-mix(in srgb,var(--oc-fg) 13%,transparent)}
@@ -82,6 +84,12 @@ const TILES = ['cpu', 'memory', 'gpu', 'disks'] as const;
 export type TileId = (typeof TILES)[number];
 
 export const isTileId = (value: unknown): value is TileId => TILES.some((id) => id === value);
+const SYMBOLS: Record<TileId, string> = {
+  cpu: '<rect x="4" y="4" width="8" height="8" rx="1.5"/><path d="M6 1.5V4M10 1.5V4M6 12v2.5M10 12v2.5M1.5 6H4M1.5 10H4M12 6h2.5M12 10h2.5"/>',
+  memory: '<rect x="1.5" y="4.5" width="13" height="6.5" rx="1"/><path d="M4.5 7v1.5M8 7v1.5M11.5 7v1.5M4 11v2M8 11v2M12 11v2"/>',
+  gpu: '<rect x="1.5" y="4" width="13" height="7.5" rx="1"/><circle cx="6" cy="7.75" r="2"/><path d="M11 6.5V9M4 11.5v2"/>',
+  disks: '<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 9h12M11 11h.5"/>',
+};
 /** Up to this many threads leave room for the processor's name; past it the tooltip has it. */
 const CORES_WITH_NAME = 16;
 /** Past this many threads the numbers no longer fit; the colour and the tooltip still tell. */
@@ -90,8 +98,8 @@ const CORES_WITH_NUMBERS = 64;
 type TileFace = {
   title: string;
   value: string;
-  /** Small text on the right: a temperature, what is free. */
-  side: string;
+  /** Small text after the name: a temperature, what is free. Longest first; the first that fits is shown. */
+  side: string[];
   /** How full or busy, for the bar; `null` hides it. */
   percent: number | null;
   level: WarningLevel | null;
@@ -107,7 +115,7 @@ const levelOf = (stats: Stats, kind: 'cpu' | 'memory' | 'gpu'): WarningLevel | n
   stats.warnings.find((warning) => warning.kind === kind)?.level ?? null;
 
 const missingFace = (title: string, source: Unavailable, t: Messages): TileFace =>
-  ({ title, value: NO_VALUE, side: describeUnavailable(source, t), percent: null, level: null, hint: describeUnavailable(source, t), history: [] });
+  ({ title, value: NO_VALUE, side: [describeUnavailable(source, t)], percent: null, level: null, hint: describeUnavailable(source, t), history: [] });
 
 /** The busiest card speaks for all of them. */
 const leadingGpu = (devices: GpuDevice[]): GpuDevice | undefined =>
@@ -120,7 +128,7 @@ const faceOf = (id: TileId, stats: Stats, t: Messages, locale: string): TileFace
     return {
       title: t.cpu,
       value: formatPercent(cpu.total, locale),
-      side: cpu.temperature === null ? '' : formatDegrees(cpu.temperature, locale),
+      side: cpu.temperature === null ? [] : [formatDegrees(cpu.temperature, locale)],
       percent: cpu.total,
       level: levelOf(stats, 'cpu'),
       hint: levelOf(stats, 'cpu') ? t.warnCpu : '',
@@ -132,7 +140,7 @@ const faceOf = (id: TileId, stats: Stats, t: Messages, locale: string): TileFace
     return {
       title: t.memory,
       value: formatPercent(memoryPercent(memory) ?? 0, locale),
-      side: format(t.freeSpace, { n: formatBytes(memory.total - memory.used, locale) }),
+      side: [format(t.freeSpace, { n: formatBytes(memory.total - memory.used, locale) }), ''],
       percent: memoryPercent(memory),
       level: levelOf(stats, 'memory'),
       hint: levelOf(stats, 'memory') ? t.warnMemory : '',
@@ -146,7 +154,7 @@ const faceOf = (id: TileId, stats: Stats, t: Messages, locale: string): TileFace
     return {
       title: t.gpu,
       value: busiest === null ? NO_VALUE : formatPercent(busiest, locale),
-      side: temperature === null ? '' : formatDegrees(temperature, locale),
+      side: temperature === null ? [] : [formatDegrees(temperature, locale)],
       percent: busiest,
       level: levelOf(stats, 'gpu'),
       hint: levelOf(stats, 'gpu') ? t.warnGpu : '',
@@ -155,12 +163,14 @@ const faceOf = (id: TileId, stats: Stats, t: Messages, locale: string): TileFace
   }
   if (disks.status !== 'ok') return missingFace(t.disks, disks, t);
   const disk = fullestDisk(disks);
-  if (!disk) return { title: t.disks, value: NO_VALUE, side: t.noDisks, percent: null, level: null, hint: '', history: [] };
+  if (!disk) return { title: t.disks, value: NO_VALUE, side: [t.noDisks], percent: null, level: null, hint: '', history: [] };
   const percent = diskPercent(disk);
+  const where = disk.mount === '/' ? t.systemDisk : disk.label && !/^[A-Z]:$/i.test(disk.mount) ? disk.label : disk.mount;
+  const free = (short: boolean) => format(t.freeSpace, { n: formatBytes(disk.total - disk.used, locale, short) });
   return {
     title: t.disks,
-    value: formatBytes(disk.total - disk.used, locale),
-    side: format(t.freeOn, { target: disk.mount === '/' ? t.systemDisk : disk.label && !/^[A-Z]:$/i.test(disk.mount) ? disk.label : disk.mount }),
+    value: formatPercent(percent, locale),
+    side: [...[free(false), free(true)].map((text) => `${where.replace(/:$/, '')}: ${text}`), free(true), ''],
     percent,
     level: levelForPercent(percent),
     hint: `${diskName(disk, t)}: ${format(t.usedOfTotal, { used: formatPercent(percent, locale), total: formatBytes(disk.total, locale) })}`,
@@ -342,9 +352,9 @@ export const createTiles = (onToggle: (open: TileId[]) => void): TilesView => {
     button.type = 'button';
     const top = element('div', 'face-top');
     const value = element('span', 'value');
-    const title = element('span');
+    const title = element('span', 'name-of');
     const side = element('span', 'side');
-    top.append(value, title, side, chevron());
+    top.append(symbol(SYMBOLS[id]), title, side, value, chevron());
     const fill = element('div', 'fill');
     // The number beside it says the same.
     fill.setAttribute('aria-hidden', 'true');
@@ -387,9 +397,14 @@ export const createTiles = (onToggle: (open: TileId[]) => void): TilesView => {
       tile.button.setAttribute('aria-expanded', String(isOpen));
       tile.button.title = face.hint;
       tile.title.textContent = face.title;
-      tile.side.textContent = face.side;
       tile.value.textContent = face.value;
       tile.value.className = `value${face.level ? ` ${face.level}` : ''}`;
+      // After the number, which decides how much room is left.
+      tile.side.textContent = face.side[0] ?? '';
+      for (const text of face.side.slice(1)) {
+        if (tile.side.scrollWidth <= tile.side.clientWidth) break;
+        tile.side.textContent = text;
+      }
       tile.fill.style.visibility = face.percent === null ? 'hidden' : '';
       tile.bar.update({ value: face.percent ?? 0, tone: toneFor(face.level), label: undefined });
       tile.graph.replaceChildren(...(face.history.some((point) => point !== null)
