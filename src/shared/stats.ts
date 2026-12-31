@@ -25,6 +25,8 @@ export type CpuStats = {
   /** Cores granted by the container's CPU limit, `null` without one. */
   limitCores: number | null;
   model: string | null;
+  /** °C, `null` when nothing on this machine shares it. */
+  temperature: number | null;
 };
 
 export type MemoryStats = {
@@ -40,6 +42,11 @@ export type GpuDevice = {
   utilization: number | null;
   memUsed: number | null;
   memTotal: number | null;
+  /** °C. */
+  temperature: number | null;
+  /** Watts drawn now, and the most the card may draw. */
+  power: number | null;
+  powerLimit: number | null;
 };
 
 export type GpuStats = { status: 'ok'; devices: GpuDevice[] };
@@ -53,11 +60,26 @@ export type Disk = {
   total: number;
 };
 
+/** Bytes per second. */
+export type DiskSpeed = { read: number; write: number };
+
 export type DiskStats = { status: 'ok'; items: Disk[]; sampledAt: number };
 
-export type WarningKind = 'disk' | 'memory' | 'cpu' | 'gpu';
+export type Program = {
+  name: string;
+  /** Processes counted together under this name. */
+  count: number;
+  /** Percent of the whole processor, `null` until there are two readings. */
+  cpu: number | null;
+  memory: number;
+};
+
+export type ProgramStats = { status: 'ok'; byCpu: Program[]; byMemory: Program[] };
+
+/** Disks do not warn: how full they are is always in sight, and it rarely changes. */
+export type WarningKind = 'memory' | 'cpu' | 'gpu';
 export type WarningLevel = 'warn' | 'critical';
-export type Warning = { kind: WarningKind; target: string | null; level: WarningLevel };
+export type Warning = { kind: WarningKind; level: WarningLevel };
 
 export type Platform = 'darwin' | 'linux' | 'win32' | 'other';
 
@@ -68,8 +90,12 @@ export type Stats = {
   memory: MemoryStats | Unavailable;
   gpus: GpuStats | Unavailable;
   disks: DiskStats | Unavailable;
+  /** By mount; empty while nobody asked for details and where the system has no source. */
+  diskSpeeds: Record<string, DiskSpeed>;
+  /** `null` while nobody asked for details or before the first reading. */
+  programs: ProgramStats | Unavailable | null;
   /** Oldest first, one point per sample, at most `HISTORY_LENGTH`. */
-  history: { cpu: (number | null)[]; gpu: (number | null)[] };
+  history: { cpu: (number | null)[]; memory: (number | null)[]; gpu: (number | null)[]; disk: (number | null)[] };
   warnings: Warning[];
 };
 
@@ -77,6 +103,11 @@ export const SAMPLE_INTERVAL_MS = 2_000;
 export const HISTORY_LENGTH = 60;
 export const IDLE_STOP_MS = 30_000;
 export const DISK_INTERVAL_MS = 30_000;
+/** Listing every process is the dearest reading; every other tick is enough. */
+export const PROGRAMS_INTERVAL_MS = 4_000;
+export const PROGRAMS_SHOWN = 5;
+/** Details stop this long after the last frame that asked for them. */
+export const DETAILS_STOP_MS = 6_000;
 export const RETRY_UNAVAILABLE_MS = 60_000;
 export const FAILURES_BEFORE_UNAVAILABLE = 3;
 
@@ -106,9 +137,12 @@ export const busiestGpu = (gpus: GpuStats | Unavailable): number | null => {
   return busiest;
 };
 
+export const memoryPercent = (memory: MemoryStats | Unavailable): number | null =>
+  memory.status === 'ok' && memory.total > 0 ? (memory.used / memory.total) * 100 : null;
+
 /** Stable identity of a warning set; the badge only changes when this does. */
 export const warningKey = (warnings: Warning[]): string =>
-  warnings.map((warning) => `${warning.kind}:${warning.target ?? ''}:${warning.level}`).sort().join('|');
+  warnings.map((warning) => `${warning.kind}:${warning.level}`).sort().join('|');
 
 export const diskPercent = (disk: Disk): number => (disk.total > 0 ? (disk.used / disk.total) * 100 : 0);
 

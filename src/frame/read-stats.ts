@@ -32,7 +32,11 @@ export const isStats = (value: unknown): value is Stats => {
     && hasArray(field(value, 'disks'), 'items')
     && isObject(history)
     && isSeries(field(history, 'cpu'))
+    && isSeries(field(history, 'memory'))
     && isSeries(field(history, 'gpu'))
+    && isSeries(field(history, 'disk'))
+    && isObject(field(value, 'diskSpeeds'))
+    && (field(value, 'programs') === null || (isSource(field(value, 'programs')) && hasArray(field(value, 'programs'), 'byCpu') && hasArray(field(value, 'programs'), 'byMemory')))
     && Array.isArray(field(value, 'warnings'));
 };
 

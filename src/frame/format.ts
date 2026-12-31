@@ -21,6 +21,14 @@ export const formatPercent = (value: number, locale: string): string =>
 export const formatNumber = (value: number, locale: string, digits = 2): string =>
   new Intl.NumberFormat(locale, { maximumFractionDigits: digits, minimumFractionDigits: digits }).format(value);
 
+export const formatDegrees = (value: number, locale: string): string => `${formatNumber(value, locale, 0)} °C`;
+
+/** Megabytes per second without the unit, for a column that names it. */
+export const formatSpeed = (bytes: number, locale: string): string => {
+  const value = bytes / 1024 ** 2;
+  return formatNumber(value, locale, value >= 99.95 ? 0 : 1);
+};
+
 export const formatCores = (value: number, locale: string): string =>
   new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(value);
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.0
+
+First release as System Pulse, continuing Alexander Fuchs' System Monitor 1.0.2.
+
+- New panel: four tiles for CPU, memory, GPU and disks. Click one for its details.
+- New: the programs using the most CPU and memory, with the processes of one program counted together.
+- New: read and write speed of every disk (Windows and Linux).
+- New: temperature and power of the graphics card, and the CPU temperature on Linux and, while MSI Afterburner runs, on Windows.
+- Windows: NVIDIA cards show their name, total memory and load again. `nvidia-smi` failed because the service environment has no `ProgramFiles`.
+- Windows: one helper answers when it is asked, instead of a loop over WMI. The graphics reading without NVIDIA went from about 15 % of a 16-core PC to under 0.1 %.
+- Disks no longer warn or count on the badge.
+
 ## 1.0.2
 
 - The system disk is called "System (/)" in the panel and in warnings instead of just "/".

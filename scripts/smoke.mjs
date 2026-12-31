@@ -65,11 +65,17 @@ for (;;) {
 
 if ((await get('/stats', false)).status !== 401) fail('/stats answered without the token');
 
-const first = await get('/stats');
+const first = await get('/stats?details=1');
 if (first.status !== 200) fail(`/stats answered ${first.status}`);
-// A second reading after one tick also exercises the history.
+// A second reading after one tick also exercises the history; the programs need
+// two readings of their own, and Windows takes a while over the first.
 await new Promise((resolve) => setTimeout(resolve, 2_500));
-const { body: stats } = await get('/stats');
+let { body: stats } = await get('/stats?details=1');
+const programsBy = Date.now() + 40_000;
+while (!(stats.programs?.status === 'ok' && stats.programs.byCpu.length > 0) && Date.now() < programsBy) {
+  await new Promise((resolve) => setTimeout(resolve, 2_000));
+  ({ body: stats } = await get('/stats?details=1'));
+}
 
 const summary = {
   runtime,
@@ -79,7 +85,10 @@ const summary = {
     : stats.cpu,
   memory: stats.memory,
   gpus: stats.gpus,
+  temperature: stats.cpu.temperature,
   disks: stats.disks,
+  diskSpeeds: stats.diskSpeeds,
+  programs: stats.programs,
   history: { cpu: stats.history.cpu.length, gpu: stats.history.gpu.length },
   warnings: stats.warnings,
 };
@@ -90,6 +99,10 @@ for (const key of ['cpu', 'memory', 'disks']) {
 }
 if (!['ok', 'unavailable'].includes(stats.gpus.status)) fail('gpus has no status');
 if (stats.disks.items.length === 0) fail('no disks reported');
+if (stats.programs?.status !== 'ok') fail(`programs is ${stats.programs?.reason ?? 'missing'}`);
+if (stats.programs.byCpu.length === 0 || !(stats.programs.byMemory[0]?.memory > 0)) fail('programs are empty');
+if (stats.programs.byCpu.some((program) => program.cpu < 0 || program.cpu > 100)) fail('a program uses an impossible share');
+if (process.platform === 'win32' && !(stats.diskSpeeds['C:']?.read >= 0)) fail('no disk speed for C:');
 if (stats.history.cpu.length < 2) fail('history did not grow');
 if (stats.memory.used <= 0 || stats.memory.used > stats.memory.total) fail('memory values are implausible');
 if (process.env.EXPECT_CONTAINER && stats.environment.container !== (process.env.EXPECT_CONTAINER === '1')) {

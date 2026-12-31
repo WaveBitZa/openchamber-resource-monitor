@@ -5,11 +5,11 @@ const WIDTH = HISTORY_LENGTH - 1;
 const HEIGHT = 100;
 
 /**
- * Line and soft area for 0..100 points, oldest left. Gaps (`null`) split the
+ * Line and soft area for 0..`top` points, oldest left. Gaps (`null`) split the
  * line rather than drawing it at 0. Right-aligned, so a short history grows
  * in from the right like a live chart.
  */
-export const sparkline = (points: (number | null)[], label: string): SVGSVGElement => {
+export const sparkline = (points: (number | null)[], label: string, top = 100): SVGSVGElement => {
   const svg = document.createElementNS(SVG, 'svg');
   svg.setAttribute('viewBox', `0 0 ${WIDTH} ${HEIGHT}`);
   svg.setAttribute('preserveAspectRatio', 'none');
@@ -25,7 +25,7 @@ export const sparkline = (points: (number | null)[], label: string): SVGSVGEleme
       segment = [];
       return;
     }
-    const y = HEIGHT - (Math.min(100, Math.max(0, point)) / 100) * HEIGHT;
+    const y = HEIGHT - (Math.min(top, Math.max(0, point)) / top) * HEIGHT;
     segment.push(`${offset + index},${y.toFixed(1)}`);
   });
   if (segment.length) segments.push(segment);
@@ -45,7 +45,7 @@ export const sparkline = (points: (number | null)[], label: string): SVGSVGEleme
 };
 
 export const SPARKLINE_CSS = `
-.spark{display:block;width:100%;height:36px;border-bottom:1px solid var(--oc-border)}
+.spark{display:block;width:100%;height:26px}
 .spark-area{fill:var(--oc-primary);opacity:.14}
 .spark-line{fill:none;stroke:var(--oc-primary);stroke-width:1.5;stroke-linejoin:round}
 `;

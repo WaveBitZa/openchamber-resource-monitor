@@ -4,7 +4,9 @@ import http from 'node:http';
 
 import { createCpuMemCollector } from './collectors/cpu-mem.ts';
 import { readDisks } from './collectors/disks.ts';
+import { createDetailsCollector } from './collectors/details.ts';
 import { createGpuCollector } from './collectors/gpu.ts';
+import { createHelper } from './collectors/windows.ts';
 import { currentPlatform, detectContainer } from './env.ts';
 import { createSampler } from './sampler.ts';
 
@@ -18,6 +20,7 @@ if (!port || !token) {
 const platform = currentPlatform();
 const container = await detectContainer(platform);
 const now = () => Date.now();
+const helper = platform === 'win32' ? createHelper() : null;
 
 const sampler = createSampler({
   now,
@@ -29,8 +32,10 @@ const sampler = createSampler({
   platform,
   container,
   cpuMem: createCpuMemCollector(platform, container, now),
-  gpu: createGpuCollector(platform),
-  disks: () => readDisks(platform, container),
+  gpu: createGpuCollector(platform, helper),
+  disks: () => readDisks(platform, container, helper),
+  details: createDetailsCollector(platform, helper),
+  stopHelpers: () => helper?.stop(),
 });
 
 const send = (res: http.ServerResponse, status: number, body: object): void => {
@@ -43,13 +48,13 @@ const server = http.createServer((req, res) => {
     send(res, 401, { error: 'unauthorized' });
     return;
   }
-  const { pathname } = new URL(req.url ?? '/', 'http://127.0.0.1');
+  const { pathname, searchParams } = new URL(req.url ?? '/', 'http://127.0.0.1');
   if (pathname === '/health') {
     send(res, 200, { ok: true });
     return;
   }
   if (pathname === '/stats' && req.method === 'GET') {
-    sampler.stats().then(
+    sampler.stats(searchParams.get('details') === '1').then(
       (stats) => send(res, 200, stats),
       () => send(res, 503, { error: 'not-ready' }),
     );

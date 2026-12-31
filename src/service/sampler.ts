@@ -1,22 +1,28 @@
 import {
   busiestGpu,
+  DETAILS_STOP_MS,
   DISK_INTERVAL_MS,
   FAILURES_BEFORE_UNAVAILABLE,
   HISTORY_LENGTH,
   IDLE_STOP_MS,
+  memoryPercent,
+  PROGRAMS_INTERVAL_MS,
   RETRY_UNAVAILABLE_MS,
   SAMPLE_INTERVAL_MS,
   unavailable,
   type CpuStats,
   type Disk,
+  type DiskSpeed,
   type DiskStats,
   type GpuStats,
   type MemoryStats,
   type Platform,
+  type ProgramStats,
   type Stats,
   type Unavailable,
 } from '../shared/stats.ts';
 import type { CpuMemCollector } from './collectors/cpu-mem.ts';
+import type { DetailsCollector } from './collectors/details.ts';
 import type { GpuCollector } from './collectors/gpu.ts';
 import { evaluateWarnings } from './warnings.ts';
 
@@ -33,6 +39,9 @@ export type SamplerDeps = {
   cpuMem: CpuMemCollector;
   gpu: GpuCollector;
   disks: () => Promise<Disk[] | Unavailable>;
+  details: DetailsCollector;
+  /** Ends long-lived helpers; the next question starts them again. */
+  stopHelpers: () => void;
 };
 
 type Source<T> = { value: T | Unavailable; lastGood: T | null; failures: number; retryAt: number };
@@ -81,8 +90,12 @@ const pushHistory = (history: (number | null)[], value: number | null): void => 
 };
 
 export type Sampler = {
-  /** Current snapshot. The first call starts sampling and waits for its first reading. */
-  stats: () => Promise<Stats>;
+  /**
+   * Current snapshot. The first call starts sampling and waits for its first
+   * reading. `details` keeps programs, disk speeds and the processor's
+   * temperature measured as well, for as long as somebody asks for them.
+   */
+  stats: (details?: boolean) => Promise<Stats>;
   stop: () => void;
   running: () => boolean;
 };
@@ -100,7 +113,26 @@ export const createSampler = (deps: SamplerDeps): Sampler => {
   let disks = freshSource<DiskStats>();
   let disksDueAt = 0;
   let cpuHistory: (number | null)[] = [];
+  let memoryHistory: (number | null)[] = [];
   let gpuHistory: (number | null)[] = [];
+  let diskHistory: (number | null)[] = [];
+  let detailsUntil = 0;
+  let programs = freshSource<ProgramStats>();
+  let programsRead = false;
+  let programsDueAt = 0;
+  let programsBusy = false;
+  let speeds = new Map<string, DiskSpeed>();
+  let temperature: number | null = null;
+  let sensorsBusy = false;
+
+  const clearDetails = () => {
+    programs = freshSource();
+    programsRead = false;
+    programsDueAt = 0;
+    speeds = new Map();
+    temperature = null;
+    deps.details.reset();
+  };
 
   const reset = () => {
     cpu = freshSource();
@@ -109,7 +141,11 @@ export const createSampler = (deps: SamplerDeps): Sampler => {
     disks = freshSource();
     disksDueAt = 0;
     cpuHistory = [];
+    memoryHistory = [];
     gpuHistory = [];
+    diskHistory = [];
+    detailsUntil = 0;
+    clearDetails();
     snapshot = null;
   };
 
@@ -120,11 +156,42 @@ export const createSampler = (deps: SamplerDeps): Sampler => {
     cancelTimer?.();
     cancelTimer = null;
     deps.gpu.stop();
+    deps.stopHelpers();
     reset();
+  };
+
+  /**
+   * Details run beside the tick and never hold it up: the first list of
+   * processes takes Windows a few seconds, and the rest should show meanwhile.
+   */
+  const readDetails = (current: number, now: number) => {
+    if (now >= detailsUntil) {
+      if (programsRead || speeds.size > 0 || temperature !== null) clearDetails();
+      return;
+    }
+    if (!sensorsBusy) {
+      sensorsBusy = true;
+      void deps.details.sensors().then((reading) => {
+        if (current !== generation) return;
+        speeds = reading.speeds;
+        temperature = reading.cpuTemperature;
+      }, () => undefined).finally(() => { sensorsBusy = false; });
+    }
+    if (!programsBusy && now >= programsDueAt && due(programs, now)) {
+      programsBusy = true;
+      // A load needs two readings; the second follows on the next tick.
+      programsDueAt = programsRead ? now + PROGRAMS_INTERVAL_MS : now;
+      void safely(() => deps.details.programs(cpu.value.status === 'ok' ? cpu.value.limitCores : null)).then((result) => {
+        if (current !== generation) return;
+        settle(programs, result, deps.now());
+        programsRead = true;
+      }).finally(() => { programsBusy = false; });
+    }
   };
 
   const tick = async (current: number) => {
     const now = deps.now();
+    readDetails(current, now);
     const readDisks = due(disks, now) && now >= disksDueAt;
     const [cpuResult, memoryResult, gpuResult, diskResult] = await Promise.all([
       due(cpu, now) ? safely(deps.cpuMem.cpu) : null,
@@ -143,19 +210,24 @@ export const createSampler = (deps: SamplerDeps): Sampler => {
     }
 
     pushHistory(cpuHistory, cpu.value.status === 'ok' ? cpu.value.total : null);
+    pushHistory(memoryHistory, memoryPercent(memory.value));
     pushHistory(gpuHistory, busiestGpu(gpu.value));
+    pushHistory(diskHistory, speeds.size > 0
+      ? [...speeds.values()].reduce((sum, speed) => sum + speed.read + speed.write, 0)
+      : null);
     snapshot = {
       sampledAt: settledAt,
       environment: { platform: deps.platform, container: deps.container },
-      cpu: cpu.value,
+      cpu: cpu.value.status === 'ok' ? { ...cpu.value, temperature } : cpu.value,
       memory: memory.value,
       gpus: gpu.value,
       disks: disks.value,
-      history: { cpu: [...cpuHistory], gpu: [...gpuHistory] },
+      diskSpeeds: Object.fromEntries(speeds),
+      programs: programsRead ? programs.value : null,
+      history: { cpu: [...cpuHistory], memory: [...memoryHistory], gpu: [...gpuHistory], disk: [...diskHistory] },
       warnings: evaluateWarnings({
         cpu: cpu.value,
         memory: memory.value,
-        disks: disks.value,
         cpuHistory,
         gpuHistory,
       }),
@@ -190,8 +262,9 @@ export const createSampler = (deps: SamplerDeps): Sampler => {
   };
 
   return {
-    stats: async () => {
+    stats: async (details = false) => {
       lastRequest = deps.now();
+      if (details) detailsUntil = lastRequest + DETAILS_STOP_MS;
       if (!active) first = start();
       if (first) await first;
       if (!snapshot) throw new Error('Sampling stopped before the first reading.');

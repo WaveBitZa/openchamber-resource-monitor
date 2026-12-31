@@ -6,11 +6,14 @@ OpenChamber extension (SDK `@openchamber/sdk`, manifest in `package.json` → `o
 
 - `src/shared/stats.ts`: the `/stats` contract, limits and thresholds. Both sides import it.
 - `src/service/`: the service. `main.ts` (HTTP on 127.0.0.1, token check), `sampler.ts` (2 s tick, 30 s idle stop, history, failure policy), `warnings.ts`, `env.ts` (platform, container).
-- `src/service/collectors/parse-*.ts`: **pure** parsers, text in, typed values out. `cpu-mem.ts`, `gpu.ts`, `disks.ts`, `windows.ts` run the tools and call the parsers.
+- `src/service/collectors/parse-*.ts`: **pure** parsers, text in, typed values out. `cpu-mem.ts`, `gpu.ts`, `disks.ts`, `details.ts`, `windows.ts` run the tools and call the parsers.
+- `details.ts`: programs, disk speeds and the CPU temperature. Measured only while the panel asks with `?details=1`; the status section never does.
+- `windows.ts`: one long-lived PowerShell helper that sleeps until it is asked a question on its standard input.
 - `src/frame/`: shared frame code: host wiring, poller, `/stats` boundary check, formatting, UI helpers.
 - `src/panel/`, `src/status/`: the rail panel and the Work Status section.
 - `src/i18n/messages.ts`: all 13 OpenChamber locales.
 - `test/`: `bun test`; `test/fixtures/` holds real tool output.
+- `scripts/demo.ts`: invented values for the pictures in the README (`?demo` in the preview). Never take those pictures from a real machine.
 - `scripts/build.ts` builds `dist/`; `scripts/smoke.mjs` starts the built service and checks a live answer; `scripts/preview.ts` hosts both frames in a browser.
 
 ## Commands
@@ -28,6 +31,7 @@ The preview only polls while its tab is visible, like inside OpenChamber.
 
 - A missing value is `null` or `unavailable`, never 0. A parser that cannot read its input returns `null`.
 - Every new source gets a pure parser and a fixture with real output. Strip serial numbers and other identifiers from fixtures.
+- Windows counters are read raw through `PerformanceCounterCategory.ReadCategory()`, never through WMI classes in a loop: those keep `WmiPrvSE` busy. No `Add-Type`, P/Invoke, drivers or administrator rights.
 - Collectors never throw into the sampler; one failing source must not hide the others.
 - The service runs with a minimal environment (PATH, HOME, temp, locale, Windows system variables). Call system tools by absolute path first, then the bare name. Windows PowerShell hangs when `PSModulePath` is unset or only the system folder, so always start it through `powerShellEnv()` (it sets it empty); `scripts/smoke.mjs` uses the exact variable list OpenChamber passes.
 - Frames are classic IIFE bundles in a sandboxed iframe: no network, no ESM, no Node APIs. Talk to the service only through `host.serviceRequest`.

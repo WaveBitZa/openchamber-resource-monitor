@@ -1,8 +1,10 @@
 // Pure GPU parsers. A value a source does not report stays `null`.
 
 import type { GpuDevice } from '../../shared/stats.ts';
+import { microWatts, milliDegrees } from './parse-hwmon.ts';
 
 const MIB = 1024 * 1024;
+const NO_SENSORS = { temperature: null, power: null, powerLimit: null };
 
 const percent = (value: number | null): number | null =>
   value === null || !Number.isFinite(value) ? null : Math.min(100, Math.max(0, value));
@@ -34,19 +36,25 @@ export const parseIoreg = (text: string): GpuDevice[] => {
       utilization: percent(read('Device Utilization %') ?? read('GPU Activity(%)')),
       memUsed: read('In use system memory') ?? read('vramUsedBytes'),
       memTotal: null,
+      ...NO_SENSORS,
     });
   }
   return devices;
 };
 
-/** `nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits` (MiB). */
+export const NVIDIA_QUERY = 'name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit';
+
+/** `nvidia-smi --query-gpu=<NVIDIA_QUERY> --format=csv,noheader,nounits` (MiB, °C, W). */
 export const parseNvidiaSmi = (text: string): GpuDevice[] => {
   const devices: GpuDevice[] = [];
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
     const parts = line.split(',').map((part) => part.trim());
-    // The name may itself contain commas; the three numbers are always last.
-    if (parts.length < 4) continue;
+    // The name may itself contain commas; the six numbers are always last.
+    if (parts.length < 7) continue;
+    const powerLimit = numberOrNull(parts.pop());
+    const power = numberOrNull(parts.pop());
+    const temperature = numberOrNull(parts.pop());
     const total = numberOrNull(parts.pop());
     const used = numberOrNull(parts.pop());
     const utilization = numberOrNull(parts.pop());
@@ -55,6 +63,9 @@ export const parseNvidiaSmi = (text: string): GpuDevice[] => {
       utilization: percent(utilization),
       memUsed: used === null ? null : used * MIB,
       memTotal: total === null ? null : total * MIB,
+      temperature,
+      power,
+      powerLimit,
     });
   }
   return devices;
@@ -66,6 +77,8 @@ export type AmdCard = {
   busy: string | null;
   vramUsed: string | null;
   vramTotal: string | null;
+  temperature: string | null;
+  power: string | null;
 };
 
 /** AMD GPUs from `/sys/class/drm/cardN/device/*`; vendor `0x1002` is AMD. */
@@ -77,64 +90,7 @@ export const parseAmdCards = (cards: AmdCard[]): GpuDevice[] =>
       utilization: percent(numberOrNull(card.busy ?? undefined)),
       memUsed: numberOrNull(card.vramUsed ?? undefined),
       memTotal: numberOrNull(card.vramTotal ?? undefined),
+      temperature: milliDegrees(card.temperature),
+      power: microWatts(card.power),
+      powerLimit: null,
     }));
-
-const asArray = (value: unknown): unknown[] => {
-  if (Array.isArray(value)) return value;
-  return value === null || value === undefined ? [] : [value];
-};
-
-const LUID = /luid_(0x[0-9a-f]+_0x[0-9a-f]+)/i;
-
-const toNumber = (value: unknown): number | null => {
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  if (typeof value === 'string') return numberOrNull(value);
-  return null;
-};
-
-const toName = (value: unknown): string | null => (typeof value === 'string' ? value : null);
-
-/**
- * One line of the Windows sampler loop: WMI performance classes
- * `GPUPerformanceCounters_GPUEngine` (3D engines only) and `_GPUAdapterMemory`.
- * Their class names are not localised, unlike `typeperf` counter paths. Engines
- * are per process; Task Manager's GPU figure is their sum per adapter, capped at 100.
- */
-export const parseWindowsGpu = (line: string): GpuDevice[] | null => {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(line);
-  } catch {
-    return null;
-  }
-  if (typeof parsed !== 'object' || parsed === null) return null;
-  const record = (value: unknown, key: string): unknown =>
-    typeof value === 'object' && value !== null ? Reflect.get(value, key) : undefined;
-  const luidOf = (value: unknown): string | null =>
-    LUID.exec(toName(record(value, 'Name')) ?? '')?.[1]?.toLowerCase() ?? null;
-
-  // Only adapters with a 3D engine count as GPUs; memory rows attach to them.
-  const adapters = new Map<string, { utilization: number; memUsed: number | null }>();
-  for (const engine of asArray(record(parsed, 'engines'))) {
-    const luid = luidOf(engine);
-    const value = toNumber(record(engine, 'UtilizationPercentage'));
-    if (!luid || value === null) continue;
-    const entry = adapters.get(luid) ?? { utilization: 0, memUsed: null };
-    entry.utilization += value;
-    adapters.set(luid, entry);
-  }
-  for (const row of asArray(record(parsed, 'memory'))) {
-    const luid = luidOf(row);
-    const value = toNumber(record(row, 'DedicatedUsage'));
-    const entry = luid ? adapters.get(luid) : undefined;
-    if (!entry || value === null) continue;
-    entry.memUsed = (entry.memUsed ?? 0) + value;
-  }
-  const devices = [...adapters.entries()].sort(([left], [right]) => left.localeCompare(right));
-  return devices.map(([, entry], index) => ({
-    name: devices.length === 1 ? 'GPU' : `GPU ${index + 1}`,
-    utilization: percent(entry.utilization),
-    memUsed: entry.memUsed,
-    memTotal: null,
-  }));
-};

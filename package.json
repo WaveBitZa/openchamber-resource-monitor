@@ -1,13 +1,13 @@
 {
-  "name": "openchamber-system-monitor",
-  "version": "1.0.2",
-  "description": "OpenChamber extension that shows CPU, memory, GPU and disk usage of the machine OpenChamber runs on.",
+  "name": "openchamber-system-pulse",
+  "version": "2.0.0",
+  "description": "OpenChamber extension that shows what keeps the machine busy: every CPU core, memory, GPU, disks, temperatures and the busiest programs.",
   "license": "MIT",
   "private": true,
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "https://github.com/fuchs-alexander/openchamber-system-monitor.git"
+    "url": "https://github.com/WaveBitZa/openchamber-system-pulse.git"
   },
   "scripts": {
     "build": "bun scripts/build.ts",
@@ -24,8 +24,8 @@
     },
     "contributes": {
       "panel": {
-        "id": "system-monitor",
-        "name": "System Monitor",
+        "id": "system-pulse",
+        "name": "System Pulse",
         "icon": "icon.svg",
         "entry": "dist/panel/index.html"
       },
@@ -43,8 +43,10 @@
             "ioreg",
             "vm_stat",
             "sysctl",
+            "ps",
             "nvidia-smi",
-            "powershell"
+            "powershell",
+            "MSI Afterburner (optional, Windows): while it runs, CPU temperature, and GPU temperature on cards that are not NVIDIA"
           ]
         }
       }

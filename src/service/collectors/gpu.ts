@@ -2,15 +2,15 @@ import { readdir } from 'node:fs/promises';
 
 import { unavailable, type GpuDevice, type GpuStats, type Platform, type Unavailable } from '../../shared/stats.ts';
 import { readText, run } from './exec.ts';
-import { parseAmdCards, parseIoreg, parseNvidiaSmi, parseWindowsGpu, type AmdCard } from './parse-gpu.ts';
-import { createGpuLoop, NVIDIA_SMI_WIN32, nvidiaEnv } from './windows.ts';
+import { NVIDIA_QUERY, parseAmdCards, parseIoreg, parseNvidiaSmi, type AmdCard } from './parse-gpu.ts';
+import { parseAfterburner, parseHelperGpu, windowsGpus, withAfterburner, type GpuSample } from './parse-windows.ts';
+import { NVIDIA_SMI_WIN32, nvidiaEnv, type Helper } from './windows.ts';
 
-const NVIDIA_ARGS = ['--query-gpu=name,utilization.gpu,memory.used,memory.total', '--format=csv,noheader,nounits'];
-const WINDOWS_FIRST_SAMPLE_MS = 8_000;
+const NVIDIA_ARGS = [`--query-gpu=${NVIDIA_QUERY}`, '--format=csv,noheader,nounits'];
 
 export type GpuCollector = {
   read: () => Promise<GpuStats | Unavailable>;
-  /** Ends long-lived helpers; the next `read` starts them again. */
+  /** Forgets what was learnt about this machine; the next `read` looks again. */
   stop: () => void;
 };
 
@@ -30,17 +30,21 @@ const readAmdCards = async (): Promise<AmdCard[]> => {
   const cards = entries.filter((name) => /^card\d+$/.test(name));
   return Promise.all(cards.map(async (card) => {
     const base = `/sys/class/drm/${card}/device`;
-    const [vendor, busy, vramUsed, vramTotal] = await Promise.all([
+    const [monitor] = await readdir(`${base}/hwmon`).catch(() => [] as string[]);
+    const sensors = monitor ? `${base}/hwmon/${monitor}` : null;
+    const [vendor, busy, vramUsed, vramTotal, temperature, power] = await Promise.all([
       readText(`${base}/vendor`),
       readText(`${base}/gpu_busy_percent`),
       readText(`${base}/mem_info_vram_used`),
       readText(`${base}/mem_info_vram_total`),
+      sensors ? readText(`${sensors}/temp1_input`) : null,
+      sensors ? readText(`${sensors}/power1_average`) : null,
     ]);
-    return { card, vendor, busy, vramUsed, vramTotal };
+    return { card, vendor, busy, vramUsed, vramTotal, temperature, power };
   }));
 };
 
-export const createGpuCollector = (platform: Platform): GpuCollector => {
+export const createGpuCollector = (platform: Platform, helper: Helper | null): GpuCollector => {
   if (platform === 'darwin') {
     return {
       read: async () => {
@@ -67,8 +71,8 @@ export const createGpuCollector = (platform: Platform): GpuCollector => {
     };
   }
 
-  if (platform === 'win32') {
-    const loop = createGpuLoop();
+  if (platform === 'win32' && helper) {
+    let previous: GpuSample | null = null;
     let useNvidia = true;
     let nvidiaWorks = false;
     return {
@@ -77,23 +81,24 @@ export const createGpuCollector = (platform: Platform): GpuCollector => {
           const nvidia = await readNvidia(NVIDIA_SMI_WIN32, nvidiaEnv());
           if ('devices' in nvidia && nvidia.devices.length > 0) {
             nvidiaWorks = true;
-            loop.stop();
             return { status: 'ok', devices: nvidia.devices };
           }
-          // One slow or failed answer from a working driver is no reason to start the loop.
+          // One slow or failed answer from a working driver is no reason to switch sources.
           if (nvidiaWorks) return unavailable('failed', 'nvidia-smi');
           // Without an NVIDIA driver, stop asking until the sampler restarts.
           if ('missing' in nvidia && nvidia.missing) useNvidia = false;
         }
-        const sample = await loop.latest(WINDOWS_FIRST_SAMPLE_MS);
-        if ('missing' in sample) return sample.missing ? unavailable('tool-missing', 'powershell') : unavailable('failed');
-        const devices = parseWindowsGpu(sample.line);
-        return devices === null ? unavailable('failed') : found(devices);
+        const [counters, afterburner] = await Promise.all([helper.ask('gpu'), helper.ask('afterburner')]);
+        const sample = counters === null ? null : parseHelperGpu(counters);
+        if (!sample) return helper.missing() ? unavailable('tool-missing', 'powershell') : unavailable('failed');
+        const devices = windowsGpus(previous, sample);
+        previous = sample;
+        return found(withAfterburner(devices, parseAfterburner(afterburner ?? '', Date.now())));
       },
       stop: () => {
         useNvidia = true;
         nvidiaWorks = false;
-        loop.stop();
+        previous = null;
       },
     };
   }

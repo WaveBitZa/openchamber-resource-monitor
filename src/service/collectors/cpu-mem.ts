@@ -88,6 +88,8 @@ export const createCpuMemCollector = (platform: Platform, container: boolean, no
       const base = {
         cores: times.length,
         model: os.cpus()[0]?.model.trim() || null,
+        // Comes with the details (`details.ts`).
+        temperature: null,
         load: load ? [load[0] ?? 0, load[1] ?? 0, load[2] ?? 0] as [number, number, number] : null,
       };
 

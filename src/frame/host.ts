@@ -9,6 +9,8 @@ import { createPoller, type PollState } from './poller.ts';
 export type FrameContext = { state: PollState; t: Messages; locale: string; retry: () => void };
 
 export type FrameOptions = {
+  /** Also asks for programs, disk speeds and the processor's temperature. */
+  details?: boolean;
   /** Every new reading, with the host client, for effects beyond drawing (the badge). */
   onStats?: (stats: Stats, host: HostClient) => void;
 };
@@ -24,7 +26,7 @@ export const startFrame = (render: (context: FrameContext) => void, options: Fra
   let t = messagesFor(locale);
 
   const poller = createPoller({
-    request: () => host.serviceRequest({ method: 'GET', path: '/stats' }),
+    request: () => host.serviceRequest({ method: 'GET', path: '/stats', ...(options.details ? { query: { details: '1' } } : {}) }),
     onState: (next) => {
       state = next;
       draw();

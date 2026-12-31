@@ -38,8 +38,8 @@ if (!root) throw new Error('Missing root');
 
 type Line = { name: string; title?: string; percent: number | null; level: WarningLevel | null; missing?: string };
 
-const levelOf = (warnings: Warning[], kind: Warning['kind'], target: string | null = null): WarningLevel | null =>
-  warnings.find((warning) => warning.kind === kind && (target === null || warning.target === target))?.level ?? null;
+const levelOf = (warnings: Warning[], kind: Warning['kind']): WarningLevel | null =>
+  warnings.find((warning) => warning.kind === kind)?.level ?? null;
 
 const lines = (stats: Stats, t: Messages): Line[] => {
   const missing = (source: Unavailable) => describeUnavailable(source, t);
@@ -67,7 +67,7 @@ const lines = (stats: Stats, t: Messages): Line[] => {
       name: systemDisk ? t.disk : `${t.disk} ${disk.label ?? disk.mount}`,
       title: disk.mount,
       percent: diskPercent(disk),
-      level: levelOf(warnings, 'disk', disk.mount),
+      level: null,
     });
   }
   return result;

@@ -1,18 +1,23 @@
-# System Monitor for OpenChamber
+# System Pulse for OpenChamber
 
-> **This project is no longer maintained.** The repository is archived and read-only. Existing installations keep working, but there will be no further updates.
+An [OpenChamber](https://github.com/openchamber/openchamber) extension that shows what keeps the machine running OpenChamber busy: every CPU thread, memory, GPU, disks, temperatures and the busiest programs.
 
-An [OpenChamber](https://github.com/openchamber/openchamber) extension that shows how busy the machine running OpenChamber is: CPU, memory, GPU and disks.
+It continues [System Monitor](https://github.com/fuchs-alexander/openchamber-system-monitor) by Alexander Fuchs, which is no longer maintained.
 
 <p>
-  <img src="docs/panel.png" alt="System Monitor panel with CPU, memory, GPU and disk usage" width="420">
-  <img src="docs/status.png" alt="Compact System section in the Work Status panel" width="300">
+  <img src="docs/panel.png" alt="The panel with four tiles for CPU, memory, GPU and disks, and every CPU thread and the busiest programs below them" width="360">
+  <img src="docs/panel-disks.png" alt="The panel in the light theme with free space, read and write speed of every disk" width="360">
 </p>
 
-- **Rail panel**: CPU overall and per core with a two-minute chart and load average, memory and swap, every GPU with utilization and memory, every disk.
+- **Rail panel**: four tiles with a two-minute chart. Click one for the details below it:
+  - **CPU**: the load of every thread, and the five busiest programs.
+  - **Memory**: what is in use, swap, and the five programs using the most.
+  - **GPU**: every card with its load, memory, temperature and power.
+  - **Disks**: every disk with its free space, read and write speed.
 - **Work Status section**: four compact bars for CPU, memory, the busiest GPU and the fullest disk.
-- **Badge**: the rail icon counts active warnings, so you notice a full disk without opening anything.
+- **Badge**: the rail icon counts active warnings for CPU, memory and GPU.
 - **Containers**: inside a Linux container it shows the container's CPU and memory limits, marked as *Container*.
+- **Light**: with the panel open it takes about 0.1 % of a 16-core PC, with only the Work Status section about 0.01 % (plus `nvidia-smi`, where there is an NVIDIA card).
 - Follows the OpenChamber theme and language (all 13 OpenChamber locales).
 
 ## Install
@@ -20,10 +25,12 @@ An [OpenChamber](https://github.com/openchamber/openchamber) extension that show
 You need OpenChamber 2.0.1 or newer, on desktop or web. VS Code and mobile do not load extensions.
 
 1. Open **Settings → Extensions**.
-2. Paste `https://github.com/fuchs-alexander/openchamber-system-monitor` and click **add**.
+2. Paste `https://github.com/WaveBitZa/openchamber-system-pulse` and click **add**.
 3. Allow the local service when asked (see below for why).
 
-OpenChamber offers an **Update** button when a newer version is published here. To pin a version, add it to the URL: `…/openchamber-system-monitor#v1.0.2`.
+It has its own id, so it can stand beside the old System Monitor. Remove that one when you no longer need it.
+
+OpenChamber offers an **Update** button when a newer version is published here. To pin a version, add it to the URL: `…/openchamber-system-pulse#v2.0.0`.
 
 ## What it measures, and where
 
@@ -32,18 +39,25 @@ Everything is measured on the machine where the OpenChamber **server** runs. If 
 | | macOS | Linux | Windows |
 |---|---|---|---|
 | CPU | `os.cpus()` | `os.cpus()`, cgroup limit in a container | `os.cpus()` |
+| CPU temperature | – | `/sys/class/hwmon` | MSI Afterburner, while it runs |
 | Load average | `os.loadavg()` | `os.loadavg()` | – (Windows has none) |
 | Memory | `vm_stat` (like Activity Monitor), `sysctl vm.swapusage` | `/proc/meminfo`, cgroup limit in a container | `os.totalmem()` / `os.freemem()` |
-| GPU | `ioreg` (Apple Silicon and Intel) | `nvidia-smi`, AMD via `/sys/class/drm` | `nvidia-smi`, otherwise WMI GPU performance counters |
-| Disks | `df`, APFS volumes folded into their container | `df`, real filesystems only | `Win32_LogicalDisk` |
+| GPU | `ioreg` (Apple Silicon and Intel) | `nvidia-smi`, AMD via `/sys/class/drm` | `nvidia-smi`, otherwise the GPU performance counters |
+| GPU temperature and power | – | `nvidia-smi`, AMD via `hwmon` | `nvidia-smi`, otherwise MSI Afterburner, while it runs |
+| Disks | `df`, APFS volumes folded into their container | `df`, real filesystems only | fixed drives |
+| Read and write speed | – | `/proc/diskstats` | performance counters |
+| Programs | `ps` | `/proc/<pid>/stat` | performance counters |
 
-A value the system does not provide is shown as *not available*, never as 0.
+A value the system does not provide is left out or shown as *not available*, never as 0.
+
+### Temperatures on Windows
+
+Windows does not share the CPU temperature with normal programs. If [MSI Afterburner](https://www.msi.com/Landing/afterburner/graphics-cards) is running, this extension reads the values Afterburner already measures: the CPU temperature, and the temperature and power of a graphics card that is not from NVIDIA. NVIDIA cards need nothing extra. Without Afterburner everything else works the same. The extension installs no driver and never needs administrator rights.
 
 ## Warnings
 
 | | Warning | Critical |
 |---|---|---|
-| Disk | 90 % full | 95 % full |
 | Memory | 90 % used | 95 % used |
 | CPU, GPU | 90 % or more for a full minute | – |
 
@@ -53,12 +67,14 @@ The badge on the rail icon shows how many warnings are active. OpenChamber clear
 
 The panel runs in a sandboxed iframe that cannot read anything from the system. A small Node service in this package does the measuring. OpenChamber starts it with its own runtime, on `127.0.0.1` only, and passes the panel's requests through.
 
-The service only reads. It runs these commands, depending on the system: `df`, `ioreg`, `vm_stat`, `sysctl`, `nvidia-smi`, `powershell`. It measures only while a panel or the status section asks (every 2 seconds) and goes idle 30 seconds after the last request.
+The service only reads, and sends nothing anywhere. It runs these commands, depending on the system: `df`, `ioreg`, `vm_stat`, `sysctl`, `ps`, `nvidia-smi`, `powershell`. It measures only while a panel or the status section asks (every 2 seconds) and goes idle 30 seconds after the last request. Programs, disk speeds and the CPU temperature are only read while the panel itself is open.
 
 ## Known limits
 
 - The badge updates while the Work Status panel is visible, because that section does the asking. With it closed, the badge keeps its last state.
 - On Windows without an NVIDIA card, GPU memory shows as *in use* only. Windows does not report the total reliably.
+- With several cards that are not from NVIDIA, Afterburner's temperatures are left out, because its order of cards differs from Windows'.
+- On Linux and macOS a program's memory includes what it shares with others, so the numbers there run higher than on Windows.
 - Container detection covers Linux containers (Docker, Podman, Kubernetes). Docker Desktop on macOS and Windows runs a Linux VM, so the extension inside it sees that VM.
 - On Apple Silicon, GPU memory is shared with the CPU, so there is no separate total.
 
@@ -70,7 +86,7 @@ Needs [Bun](https://bun.sh) and Node 22+.
 bun install
 bun run check            # typecheck, tests, build
 node scripts/smoke.mjs   # start the built service and check a real /stats answer
-bun run preview          # both frames in a normal browser, with a light/dark and language switch
+bun run preview          # both frames in a normal browser; add ?demo, ?light, ?locale=de or ?tile=disks to the address
 ```
 
 Install your working copy with **Settings → Extensions → add** and the folder path. After `bun run build`, reload the OpenChamber window. A changed service picks up the new code after OpenChamber restarts it.
@@ -79,4 +95,4 @@ Install your working copy with **Settings → Extensions → add** and the folde
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Copyright of the original work: Alexander Fuchs.

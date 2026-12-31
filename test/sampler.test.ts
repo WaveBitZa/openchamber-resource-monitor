@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { createSampler, settle, type SamplerDeps } from '../src/service/sampler.ts';
 import { evaluateWarnings, sustainedHigh, SUSTAINED_SAMPLES } from '../src/service/warnings.ts';
 import {
+  DETAILS_STOP_MS,
   HISTORY_LENGTH,
   IDLE_STOP_MS,
   RETRY_UNAVAILABLE_MS,
@@ -17,11 +18,11 @@ import {
 } from '../src/shared/stats.ts';
 
 const cpuOk = (total: number): CpuStats => ({
-  status: 'ok', total, perCore: [total], load: [1, 1, 1], cores: 1, limitCores: null, model: null,
+  status: 'ok', total, perCore: [total], load: [1, 1, 1], cores: 1, limitCores: null, model: null, temperature: null,
 });
 const memoryOk = (used: number, total = 100): MemoryStats => ({ status: 'ok', used, total, swapUsed: null, swapTotal: null });
 const gpuOk = (utilization: number | null): GpuStats => ({
-  status: 'ok', devices: [{ name: 'GPU', utilization, memUsed: null, memTotal: null }],
+  status: 'ok', devices: [{ name: 'GPU', utilization, memUsed: null, memTotal: null, temperature: null, power: null, powerLimit: null }],
 });
 const flush = async () => {
   for (let index = 0; index < 10; index++) await Promise.resolve();
@@ -32,7 +33,7 @@ const harness = () => {
   let clock = 1_000_000;
   let timers: { at: number; fn: () => void; id: number }[] = [];
   let nextId = 0;
-  const calls = { cpu: 0, memory: 0, gpu: 0, disks: 0, gpuStop: 0, prime: 0 };
+  const calls = { cpu: 0, memory: 0, gpu: 0, disks: 0, gpuStop: 0, prime: 0, sensors: 0, programs: 0, helperStop: 0 };
   const values = {
     cpu: (): CpuStats | Unavailable => cpuOk(10),
     memory: (): MemoryStats | Unavailable => memoryOk(50),
@@ -61,6 +62,18 @@ const harness = () => {
       stop: () => { calls.gpuStop += 1; },
     },
     disks: async () => { calls.disks += 1; return values.disks(); },
+    details: {
+      sensors: async () => {
+        calls.sensors += 1;
+        return { speeds: new Map([['/', { read: 30, write: 12 }]]), cpuTemperature: 55 };
+      },
+      programs: async () => {
+        calls.programs += 1;
+        return { status: 'ok', byCpu: [], byMemory: [{ name: 'node', count: 1, cpu: null, memory: 5 }] };
+      },
+      reset: () => undefined,
+    },
+    stopHelpers: () => { calls.helperStop += 1; },
   };
   const advance = async (ms: number) => {
     const target = clock + ms;
@@ -111,6 +124,7 @@ describe('sampler', () => {
     await h.advance(IDLE_STOP_MS + SAMPLE_INTERVAL_MS);
     expect(sampler.running()).toBe(false);
     expect(h.calls.gpuStop).toBe(1);
+    expect(h.calls.helperStop).toBe(1);
     expect(h.pending()).toBe(0);
     const again = await sampler.stats();
     expect(h.calls.prime).toBe(2);
@@ -147,6 +161,54 @@ describe('sampler', () => {
     expect((await sampler.stats()).gpus).toEqual(gpuOk(5));
   });
 
+  test('details are only measured while somebody asks for them', async () => {
+    const h = harness();
+    const sampler = createSampler(h.deps);
+    const plain = await sampler.stats();
+    await h.advance(SAMPLE_INTERVAL_MS * 3);
+    expect(h.calls.programs + h.calls.sensors).toBe(0);
+    expect(plain.programs).toBeNull();
+    expect(plain.diskSpeeds).toEqual({});
+
+    await sampler.stats(true);
+    await h.advance(SAMPLE_INTERVAL_MS);
+    await h.advance(SAMPLE_INTERVAL_MS);
+    const detailed = await sampler.stats(true);
+    expect(detailed.programs?.status).toBe('ok');
+    expect(detailed.diskSpeeds).toEqual({ '/': { read: 30, write: 12 } });
+    expect(detailed.cpu.status === 'ok' && detailed.cpu.temperature).toBe(55);
+    expect(detailed.history.disk.at(-1)).toBe(42);
+
+    // Only the small section keeps asking now: details end, the rest goes on.
+    await h.advance(DETAILS_STOP_MS);
+    const before = { ...h.calls };
+    await sampler.stats();
+    await h.advance(SAMPLE_INTERVAL_MS * 4);
+    const after = await sampler.stats();
+    expect(h.calls.programs).toBe(before.programs);
+    expect(h.calls.sensors).toBe(before.sensors);
+    expect(h.calls.cpu).toBeGreaterThan(before.cpu);
+    expect(after.programs).toBeNull();
+    expect(after.diskSpeeds).toEqual({});
+  });
+
+  test('programs are listed every other tick, a hanging list holds nothing up', async () => {
+    const h = harness();
+    const sampler = createSampler(h.deps);
+    await sampler.stats(true);
+    for (let index = 0; index < 8; index++) {
+      await h.advance(SAMPLE_INTERVAL_MS);
+      await sampler.stats(true);
+    }
+    expect(h.calls.programs).toBeLessThanOrEqual(6);
+    h.deps.details.programs = () => new Promise(() => undefined);
+    const cpuBefore = h.calls.cpu;
+    await h.advance(SAMPLE_INTERVAL_MS * 2);
+    await sampler.stats(true);
+    await h.advance(SAMPLE_INTERVAL_MS * 2);
+    expect(h.calls.cpu).toBe(cpuBefore + 4);
+  });
+
   test('a throwing collector counts as a failure, not a dead sampler', async () => {
     const h = harness();
     h.values.cpu = () => { throw new Error('boom'); };
@@ -177,31 +239,24 @@ describe('warnings', () => {
     expect(sustainedHigh([...high.slice(1), null])).toBe(false);
   });
 
-  test('memory and disks: warn at 90 %, critical at 95 %', () => {
+  test('memory warns at 90 %, critical at 95 %', () => {
     const warnings = evaluateWarnings({
       cpu: cpuOk(100),
       memory: memoryOk(91),
-      disks: {
-        status: 'ok',
-        sampledAt: 0,
-        items: [
-          { mount: '/', label: null, used: 96, total: 100 },
-          { mount: '/data', label: null, used: 50, total: 100 },
-        ],
-      },
       cpuHistory: high,
       gpuHistory: [99],
     });
     expect(warnings).toEqual([
-      { kind: 'cpu', target: null, level: 'warn' },
-      { kind: 'memory', target: null, level: 'warn' },
-      { kind: 'disk', target: '/', level: 'critical' },
+      { kind: 'cpu', level: 'warn' },
+      { kind: 'memory', level: 'warn' },
     ]);
+    expect(evaluateWarnings({ cpu: cpuOk(1), memory: memoryOk(96), cpuHistory: [], gpuHistory: [] }))
+      .toEqual([{ kind: 'memory', level: 'critical' }]);
   });
 
   test('the badge key ignores order', () => {
-    const a = { kind: 'disk' as const, target: '/', level: 'warn' as const };
-    const b = { kind: 'memory' as const, target: null, level: 'critical' as const };
+    const a = { kind: 'cpu' as const, level: 'warn' as const };
+    const b = { kind: 'memory' as const, level: 'critical' as const };
     expect(warningKey([a, b])).toBe(warningKey([b, a]));
     expect(warningKey([])).toBe('');
   });

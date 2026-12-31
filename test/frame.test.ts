@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { diskName, formatBytes, formatPercent } from '../src/frame/format.ts';
+import { diskName, formatBytes, formatDegrees, formatPercent, formatSpeed } from '../src/frame/format.ts';
 import { createPoller, TIMEOUTS_BEFORE_FAILED, type PollState } from '../src/frame/poller.ts';
 import { isStats, readStats } from '../src/frame/read-stats.ts';
 import { format, LOCALES, messagesFor, resolveLocale } from '../src/i18n/messages.ts';
@@ -9,11 +9,13 @@ import type { Stats } from '../src/shared/stats.ts';
 const stats = (sampledAt: number): Stats => ({
   sampledAt,
   environment: { platform: 'linux', container: false },
-  cpu: { status: 'ok', total: 5, perCore: [5], load: null, cores: 1, limitCores: null, model: null },
+  cpu: { status: 'ok', total: 5, perCore: [5], load: null, cores: 1, limitCores: null, model: null, temperature: null },
   memory: { status: 'ok', used: 1, total: 2, swapUsed: null, swapTotal: null },
   gpus: { status: 'unavailable', reason: 'no-device', tool: null },
   disks: { status: 'ok', items: [], sampledAt },
-  history: { cpu: [5], gpu: [null] },
+  diskSpeeds: {},
+  programs: null,
+  history: { cpu: [5], memory: [50], gpu: [null], disk: [null] },
   warnings: [],
 });
 
@@ -131,6 +133,8 @@ describe('stats boundary', () => {
     expect(readStats('nope')).toBeNull();
     const broken = { ...stats(1), cpu: { status: 'ok' } };
     expect(isStats(broken)).toBe(false);
+    expect(isStats({ ...stats(1), programs: { status: 'ok', byCpu: [] } })).toBe(false);
+    expect(isStats({ ...stats(1), programs: { status: 'ok', byCpu: [], byMemory: [] } })).toBe(true);
   });
 });
 
@@ -171,6 +175,9 @@ describe('i18n', () => {
     expect(formatBytes(17.56 * 1024 ** 3, 'en')).toBe('17.6 GB');
     expect(formatBytes(512, 'en')).toBe('512 B');
     expect(formatPercent(47.4, 'en')).toBe('47%');
+    expect(formatDegrees(61.6, 'en')).toBe('62 °C');
+    expect(formatSpeed(7.13 * 1024 ** 2, 'de')).toBe('7,1');
+    expect(formatSpeed(412.6 * 1024 ** 2, 'en')).toBe('413');
   });
 });
 

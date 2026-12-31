@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 
 import { cpuUsage, limitedCpuUsage, parseCfsQuota, parseCpuMax, parseCpuStatUsage } from '../src/service/collectors/parse-cpu.ts';
 import { darwinDisks, linuxDisks, parseDf, parseWindowsDisks } from '../src/service/collectors/parse-disks.ts';
-import { parseAmdCards, parseIoreg, parseNvidiaSmi, parseWindowsGpu } from '../src/service/collectors/parse-gpu.ts';
+import { parseAmdCards, parseIoreg, parseNvidiaSmi } from '../src/service/collectors/parse-gpu.ts';
 import { parseCgroupMemory, parseMeminfo, parseSwapUsage, parseVmStat } from '../src/service/collectors/parse-memory.ts';
 import { nvidiaEnv, powerShellEnv } from '../src/service/collectors/windows.ts';
 import { looksLikeContainer } from '../src/service/env.ts';
@@ -98,7 +98,7 @@ describe('cpu', () => {
 describe('gpu', () => {
   test('ioreg on Apple Silicon', () => {
     expect(parseIoreg(fixture('darwin-ioreg-apple-silicon.txt'))).toEqual([
-      { name: 'Apple M5 Pro', utilization: 37, memUsed: 989822976, memTotal: null },
+      { name: 'Apple M5 Pro', utilization: 37, memUsed: 989822976, memTotal: null, temperature: null, power: null, powerLimit: null },
     ]);
   });
 
@@ -108,41 +108,19 @@ describe('gpu', () => {
 
   test('nvidia-smi, including a name with a comma and [N/A]', () => {
     expect(parseNvidiaSmi(fixture('nvidia-smi-two.txt'))).toEqual([
-      { name: 'NVIDIA GeForce RTX 4090', utilization: 87, memUsed: 20480 * MIB, memTotal: 24564 * MIB },
-      { name: 'NVIDIA RTX A6000, Ada', utilization: null, memUsed: 1024 * MIB, memTotal: 49140 * MIB },
+      { name: 'NVIDIA GeForce RTX 4090', utilization: 87, memUsed: 20480 * MIB, memTotal: 24564 * MIB, temperature: 71, power: 412.35, powerLimit: 450 },
+      { name: 'NVIDIA RTX A6000, Ada', utilization: null, memUsed: 1024 * MIB, memTotal: 49140 * MIB, temperature: 38, power: null, powerLimit: null },
     ]);
     expect(parseNvidiaSmi('')).toEqual([]);
   });
 
   test('AMD sysfs keeps only AMD cards with a busy counter', () => {
     expect(parseAmdCards([
-      { card: 'card0', vendor: '0x1002\n', busy: '42\n', vramUsed: '1048576\n', vramTotal: '8589934592\n' },
-      { card: 'card1', vendor: '0x8086\n', busy: null, vramUsed: null, vramTotal: null },
-    ])).toEqual([{ name: 'AMD GPU (card0)', utilization: 42, memUsed: 1048576, memTotal: 8589934592 }]);
+      { card: 'card0', vendor: '0x1002\n', busy: '42\n', vramUsed: '1048576\n', vramTotal: '8589934592\n', temperature: '54000\n', power: '87000000\n' },
+      { card: 'card1', vendor: '0x8086\n', busy: null, vramUsed: null, vramTotal: null, temperature: null, power: null },
+    ])).toEqual([{ name: 'AMD GPU (card0)', utilization: 42, memUsed: 1048576, memTotal: 8589934592, temperature: 54, power: 87, powerLimit: null }]);
   });
 
-  test('Windows WMI sums 3D engines per adapter', () => {
-    expect(parseWindowsGpu(fixture('windows-gpu.json'))).toEqual([
-      { name: 'GPU 1', utilization: 43, memUsed: 2147483648, memTotal: null },
-      { name: 'GPU 2', utilization: 0, memUsed: 0, memTotal: null },
-    ]);
-  });
-
-  test('Windows WMI with one adapter, capped at 100 %', () => {
-    const line = JSON.stringify({
-      engines: [
-        { Name: 'pid_1_luid_0x0_0x1_phys_0_eng_0_engtype_3D', UtilizationPercentage: '80' },
-        { Name: 'pid_2_luid_0x0_0x1_phys_0_eng_0_engtype_3D', UtilizationPercentage: 70 },
-      ],
-      memory: { Name: 'luid_0x0_0x1_phys_0', DedicatedUsage: 5 },
-    });
-    expect(parseWindowsGpu(line)).toEqual([{ name: 'GPU', utilization: 100, memUsed: 5, memTotal: null }]);
-  });
-
-  test('Windows WMI without GPU classes and broken lines', () => {
-    expect(parseWindowsGpu('{"engines":[],"memory":[]}')).toEqual([]);
-    expect(parseWindowsGpu('not json')).toBeNull();
-  });
 });
 
 describe('disks', () => {

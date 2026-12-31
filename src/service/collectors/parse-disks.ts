@@ -57,7 +57,16 @@ const LINUX_HIDDEN_MOUNT = /^\/(proc|sys|dev|run|snap)(\/|$)|^\/etc\//;
  * shortest mount. In a container the overlay root `/` counts too. Percent
  * follows `df`: used / (used + available), since ext4 keeps reserved blocks.
  */
-export const linuxDisks = (rows: DfRow[], container: boolean): Disk[] => {
+export const linuxDisks = (rows: DfRow[], container: boolean): Disk[] =>
+  linuxRows(rows, container)
+    .map((row) => ({ mount: row.mount, label: null, used: row.used, total: row.used + row.available }))
+    .sort(byMount);
+
+/** The device behind each mount that `linuxDisks` shows. A container's overlay root has none. */
+export const linuxDevices = (df: string): Map<string, string> =>
+  new Map(linuxRows(parseDf(df), false).map((row) => [row.mount, row.filesystem]));
+
+const linuxRows = (rows: DfRow[], container: boolean): DfRow[] => {
   const byDevice = new Map<string, DfRow>();
   for (const row of rows) {
     const real = row.filesystem.startsWith('/dev/') && !row.filesystem.startsWith('/dev/loop');
@@ -76,9 +85,7 @@ export const linuxDisks = (rows: DfRow[], container: boolean): Disk[] => {
       byFigures.set(key, row);
     }
   }
-  return [...byFigures.values()]
-    .map((row) => ({ mount: row.mount, label: null, used: row.used, total: row.used + row.available }))
-    .sort(byMount);
+  return [...byFigures.values()];
 };
 
 /** `Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" | … | ConvertTo-Json`: an object for one disk, an array for more. */

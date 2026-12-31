@@ -9,6 +9,9 @@ var SAMPLE_INTERVAL_MS = 2000;
 var HISTORY_LENGTH = 60;
 var IDLE_STOP_MS = 30000;
 var DISK_INTERVAL_MS = 30000;
+var PROGRAMS_INTERVAL_MS = 4000;
+var PROGRAMS_SHOWN = 5;
+var DETAILS_STOP_MS = 6000;
 var RETRY_UNAVAILABLE_MS = 60000;
 var FAILURES_BEFORE_UNAVAILABLE = 3;
 var WARN_PERCENT = 90;
@@ -35,7 +38,7 @@ var busiestGpu = (gpus) => {
   }
   return busiest;
 };
-var diskPercent = (disk) => disk.total > 0 ? disk.used / disk.total * 100 : 0;
+var memoryPercent = (memory) => memory.status === "ok" && memory.total > 0 ? memory.used / memory.total * 100 : null;
 
 // src/service/collectors/exec.ts
 import { execFile } from "node:child_process";
@@ -238,6 +241,7 @@ var createCpuMemCollector = (platform, container, now) => {
       const base = {
         cores: times.length,
         model: os.cpus()[0]?.model.trim() || null,
+        temperature: null,
         load: load ? [load[0] ?? 0, load[1] ?? 0, load[2] ?? 0] : null
       };
       if (container) {
@@ -331,7 +335,9 @@ var darwinDisks = (rows) => {
   }).sort(byMount);
 };
 var LINUX_HIDDEN_MOUNT = /^\/(proc|sys|dev|run|snap)(\/|$)|^\/etc\//;
-var linuxDisks = (rows, container) => {
+var linuxDisks = (rows, container) => linuxRows(rows, container).map((row) => ({ mount: row.mount, label: null, used: row.used, total: row.used + row.available })).sort(byMount);
+var linuxDevices = (df) => new Map(linuxRows(parseDf(df), false).map((row) => [row.mount, row.filesystem]));
+var linuxRows = (rows, container) => {
   const byDevice = new Map;
   for (const row of rows) {
     const real = row.filesystem.startsWith("/dev/") && !row.filesystem.startsWith("/dev/loop");
@@ -350,7 +356,7 @@ var linuxDisks = (rows, container) => {
       byFigures.set(key, row);
     }
   }
-  return [...byFigures.values()].map((row) => ({ mount: row.mount, label: null, used: row.used, total: row.used + row.available })).sort(byMount);
+  return [...byFigures.values()];
 };
 var parseWindowsDisks = (text) => {
   let parsed;
@@ -382,6 +388,160 @@ function byMount(left, right) {
   return left.mount.localeCompare(right.mount);
 }
 
+// src/service/collectors/parse-windows.ts
+var rows = (text) => text.split("|").filter((row) => row !== "");
+var numeric = (text) => {
+  if (text === undefined || text.trim() === "")
+    return null;
+  const value = Number(text);
+  return Number.isFinite(value) ? value : null;
+};
+var timed = (text) => {
+  const all = rows(text);
+  const time = numeric(all.find((row) => row.startsWith("time,"))?.slice("time,".length));
+  return time === null || time <= 0 ? null : { time, rows: all.filter((row) => !row.startsWith("time,")) };
+};
+var parseHelperDisks = (text) => {
+  const disks = [];
+  for (const row of rows(text)) {
+    const match = /^([A-Z]:),(\d+),(\d+),(.*)$/i.exec(row);
+    if (!match?.[1])
+      continue;
+    const total = Number(match[2]);
+    if (total <= 0)
+      continue;
+    disks.push({ mount: match[1].toUpperCase(), label: match[4]?.trim() || null, used: total - Number(match[3]), total });
+  }
+  return disks.length > 0 ? disks.sort((left, right) => left.mount.localeCompare(right.mount)) : null;
+};
+var parseHelperIo = (text) => {
+  const answer = timed(text);
+  if (!answer)
+    return null;
+  const disks = new Map;
+  for (const row of answer.rows) {
+    const [mount, read, write] = row.split(",");
+    const bytesRead = numeric(read);
+    const bytesWritten = numeric(write);
+    if (mount && bytesRead !== null && bytesWritten !== null)
+      disks.set(mount.toUpperCase(), { read: bytesRead, write: bytesWritten });
+  }
+  return { at: answer.time / 1e4, disks };
+};
+var parseHelperPrograms = (text) => {
+  const answer = timed(text);
+  if (!answer)
+    return null;
+  const processes = new Map;
+  for (const row of answer.rows) {
+    const match = /^(\d+),(\d+),(\d+),(.+)$/.exec(row);
+    if (!match?.[4])
+      continue;
+    const pid = Number(match[1]);
+    if (pid === 0)
+      continue;
+    processes.set(pid, {
+      name: match[4].replace(/#\d+$/, ""),
+      cpuMs: Number(match[2]) / 1e4,
+      memory: Number(match[3])
+    });
+  }
+  return processes.size > 0 ? { at: answer.time / 1e4, processes } : null;
+};
+var LUID = /luid_(0x[0-9a-f]+_0x[0-9a-f]+)/i;
+var parseHelperGpu = (text) => {
+  const answer = timed(text);
+  if (!answer)
+    return null;
+  const engines = new Map;
+  const memory = new Map;
+  for (const row of answer.rows) {
+    const parts = row.split(",");
+    const value = numeric(parts.pop());
+    const name = parts.pop();
+    if (!name || value === null)
+      continue;
+    (parts[0] === "memory" ? memory : engines).set(name.toLowerCase(), value);
+  }
+  return { time: answer.time, engines, memory };
+};
+var windowsGpus = (before, after) => {
+  const elapsed = before ? after.time - before.time : 0;
+  const adapters = new Map;
+  for (const [name, busy] of after.engines) {
+    const luid = LUID.exec(name)?.[1];
+    if (!luid)
+      continue;
+    const entry = adapters.get(luid) ?? { busy: 0, memUsed: null };
+    const earlier = before?.engines.get(name);
+    if (earlier !== undefined)
+      entry.busy += Math.max(0, busy - earlier);
+    adapters.set(luid, entry);
+  }
+  for (const [name, used] of after.memory) {
+    const entry = adapters.get(LUID.exec(name)?.[1] ?? "");
+    if (entry)
+      entry.memUsed = (entry.memUsed ?? 0) + used;
+  }
+  const sorted = [...adapters.entries()].sort(([left], [right]) => left.localeCompare(right));
+  return sorted.map(([, entry], index) => ({
+    name: sorted.length === 1 ? "GPU" : `GPU ${index + 1}`,
+    utilization: elapsed > 0 ? Math.min(100, entry.busy / elapsed * 100) : null,
+    memUsed: entry.memUsed,
+    memTotal: null,
+    temperature: null,
+    power: null,
+    powerLimit: null
+  }));
+};
+var NOTHING = { cpu: null, gpus: [] };
+var AFTERBURNER_STALE_S = 60;
+var SOURCE_GPU_TEMPERATURE = 0;
+var SOURCE_GPU_POWER = 97;
+var SOURCE_CPU_TEMPERATURE = 128;
+var WHOLE_CPU = 4294967295;
+var degrees = (value) => value > 0 && value < 150 ? value : null;
+var parseAfterburner = (text, nowMs) => {
+  const answer = timed(text);
+  if (!answer || Math.abs(nowMs / 1000 - answer.time) > AFTERBURNER_STALE_S)
+    return NOTHING;
+  let whole = null;
+  let hottest = null;
+  const gpus = [];
+  for (const row of answer.rows) {
+    const [source, index, value] = row.split(",").map(numeric);
+    if (source === null || source === undefined || index === null || index === undefined || value === null || value === undefined)
+      continue;
+    if (source === SOURCE_CPU_TEMPERATURE) {
+      const temperature = degrees(value);
+      if (index === WHOLE_CPU)
+        whole = temperature;
+      else if (temperature !== null)
+        hottest = Math.max(hottest ?? 0, temperature);
+      continue;
+    }
+    if (index > 15)
+      continue;
+    const gpu = gpus[index] ??= { temperature: null, power: null };
+    if (source === SOURCE_GPU_TEMPERATURE)
+      gpu.temperature = degrees(value);
+    if (source === SOURCE_GPU_POWER)
+      gpu.power = value > 0 && value < 2000 ? value : null;
+  }
+  return { cpu: whole ?? hottest, gpus: Array.from(gpus, (gpu) => gpu ?? { temperature: null, power: null }) };
+};
+var withAfterburner = (devices, reading) => {
+  const [card] = reading.gpus;
+  const candidates = devices.length === 1 ? devices : devices.filter((device) => (device.memUsed ?? 0) > 0);
+  if (!card || reading.gpus.length !== 1 || candidates.length !== 1)
+    return devices;
+  return devices.map((device) => device !== candidates[0] ? device : {
+    ...device,
+    temperature: device.temperature ?? card.temperature,
+    power: device.power ?? card.power
+  });
+};
+
 // src/service/collectors/windows.ts
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -393,39 +553,98 @@ var powerShellEnv = (source = process.env) => {
   const hasModulePath = Object.keys(source).some((name) => name.toUpperCase() === "PSMODULEPATH");
   return hasModulePath ? source : { ...source, PSModulePath: "" };
 };
+var nvidiaEnv = (source = process.env) => {
+  const entry = (wanted) => Object.entries(source).find(([name]) => name.toUpperCase() === wanted)?.[1];
+  if (entry("PROGRAMFILES"))
+    return source;
+  return { ...source, ProgramFiles: `${entry("SYSTEMDRIVE") ?? "C:"}\\Program Files` };
+};
 var runPowerShell = (script, timeout) => run(POWERSHELL, [...POWERSHELL_ARGS, script], timeout, powerShellEnv());
-var gpuLoopScript = (parentPid) => `
-$ErrorActionPreference = 'SilentlyContinue'
-while ($true) {
-  if (-not (Get-Process -Id ${parentPid} -ErrorAction SilentlyContinue)) { exit }
-  $e = @(Get-CimInstance -ClassName Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -Filter "Name LIKE '%engtype_3D'" | Select-Object Name, UtilizationPercentage)
-  $m = @(Get-CimInstance -ClassName Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory | Select-Object Name, DedicatedUsage)
-  [Console]::Out.WriteLine((@{ engines = $e; memory = $m } | ConvertTo-Json -Compress -Depth 3))
-  [Console]::Out.Flush()
-  Start-Sleep -Seconds 2
+var HELPER_SCRIPT = `
+$ErrorActionPreference = 'Stop'
+$out = New-Object IO.StreamWriter ([Console]::OpenStandardOutput()), (New-Object Text.UTF8Encoding $false)
+$out.AutoFlush = $true
+$known = @{}
+function Read-Category($name) {
+  if (-not $known[$name]) { $known[$name] = New-Object Diagnostics.PerformanceCounterCategory $name }
+  return ,$known[$name].ReadCategory()
+}
+function Get-Disks {
+  foreach ($d in [IO.DriveInfo]::GetDrives()) {
+    if ($d.DriveType -eq 'Fixed' -and $d.IsReady) { "$($d.Name.Substring(0, 2)),$($d.TotalSize),$($d.TotalFreeSpace),$($d.VolumeLabel)" }
+  }
+}
+function Get-Io {
+  $c = Read-Category 'LogicalDisk'
+  $r = $c['Disk Read Bytes/sec']; $w = $c['Disk Write Bytes/sec']; $time = 0
+  foreach ($k in $r.Keys) { $time = $r[$k].Sample.TimeStamp100nSec; if ($k -match '^[a-z]:$') { "$k,$($r[$k].RawValue),$($w[$k].RawValue)" } }
+  "time,$time"
+}
+function Get-Gpu {
+  $u = (Read-Category 'GPU Engine')['Utilization Percentage']; $time = 0
+  foreach ($k in $u.Keys) { if ($k.EndsWith('engtype_3d')) { $s = $u[$k].Sample; $time = $s.TimeStamp100nSec; "$k,$($s.RawValue)" } }
+  $m = (Read-Category 'GPU Adapter Memory')['Dedicated Usage']
+  foreach ($k in $m.Keys) { "memory,$k,$($m[$k].RawValue)" }
+  "time,$time"
+}
+function Get-Programs {
+  $c = Read-Category 'Process'
+  $id = $c['ID Process']; $p = $c['% Processor Time']; $w = $c['Working Set - Private']; $time = 0
+  foreach ($k in $p.Keys) { $s = $p[$k].Sample; $time = $s.TimeStamp100nSec; "$($id[$k].RawValue),$($s.RawValue),$($w[$k].RawValue),$($p[$k].InstanceName)" }
+  "time,$time"
+}
+function Get-Afterburner {
+  $map = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting('MAHMSharedMemory', 'Read')
+  try {
+    $view = $map.CreateViewStream(0, 0, 'Read'); $read = New-Object IO.BinaryReader $view
+    $sign = $read.ReadUInt32(); $null = $read.ReadUInt32(); $head = $read.ReadUInt32(); $count = $read.ReadUInt32(); $size = $read.ReadUInt32()
+    if ($sign -ne 0x4D41484D -or $size -lt 1324) { return }
+    "time,$($read.ReadUInt32())"
+    for ($i = 0; $i -lt $count; $i++) {
+      $view.Position = $head + $i * $size + 1300
+      $value = $read.ReadSingle(); $view.Position += 12; $gpu = $read.ReadUInt32(); $source = $read.ReadUInt32()
+      if ($source -eq 0 -or $source -eq 0x61 -or $source -eq 0x80) { "$source,$gpu,$value" }
+    }
+  } finally { $map.Dispose() }
+}
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  $id, $what = $line.Split(' ')
+  try {
+    $rows = switch ($what) {
+      'disks' { Get-Disks } 'io' { Get-Io } 'gpu' { Get-Gpu } 'programs' { Get-Programs } 'afterburner' { Get-Afterburner }
+    }
+    $out.WriteLine("$id ok $($rows -join '|')")
+  } catch { $out.WriteLine("$id failed") }
 }
 `;
-var createGpuLoop = () => {
+var ANSWER_TIMEOUT_MS = 15000;
+var createHelper = (timeoutMs = ANSWER_TIMEOUT_MS) => {
   let child = null;
-  let line = null;
   let missing = false;
-  let waiters = [];
-  const wake = () => {
-    const pending = waiters;
-    waiters = [];
-    for (const resolve of pending)
-      resolve();
+  let nextId = 0;
+  const waiting = new Map;
+  const giveUp = () => {
+    const pending = [...waiting.values()];
+    waiting.clear();
+    for (const { answer } of pending)
+      answer(null);
+  };
+  const stop = () => {
+    const proc = child;
+    child = null;
+    proc?.kill();
+    giveUp();
   };
   const start = (candidates) => {
     const [command, ...rest] = candidates;
     if (!command) {
       missing = true;
-      wake();
+      giveUp();
       return;
     }
-    const proc = spawn(command, [...POWERSHELL_ARGS, gpuLoopScript(process.pid)], {
+    const proc = spawn(command, [...POWERSHELL_ARGS, HELPER_SCRIPT], {
       env: powerShellEnv(),
-      stdio: ["ignore", "pipe", "ignore"],
+      stdio: ["pipe", "pipe", "ignore"],
       windowsHide: true
     });
     child = proc;
@@ -436,53 +655,55 @@ var createGpuLoop = () => {
       if ("code" in error && error.code === "ENOENT")
         start(rest);
       else
-        wake();
+        giveUp();
     });
     proc.once("exit", () => {
-      if (child === proc)
-        child = null;
-      wake();
+      if (child !== proc)
+        return;
+      child = null;
+      giveUp();
     });
+    proc.stdin?.on("error", () => {
+      return;
+    });
+    for (const [id, { question }] of waiting)
+      proc.stdin?.write(`${id} ${question}
+`);
     if (proc.stdout) {
-      createInterface({ input: proc.stdout }).on("line", (next) => {
-        if (!next.trim().startsWith("{"))
+      createInterface({ input: proc.stdout }).on("line", (line) => {
+        const match = /^(\d+) (ok|failed) ?(.*)$/.exec(line);
+        if (!match)
           return;
-        line = next;
-        wake();
+        const id = Number(match[1]);
+        const asked = waiting.get(id);
+        waiting.delete(id);
+        asked?.answer(match[2] === "ok" ? match[3] ?? "" : null);
       });
     }
   };
   return {
-    latest: async (waitMs) => {
+    ask: (question) => {
       if (missing)
-        return { missing: true };
-      if (!child) {
-        line = null;
-        start(POWERSHELL);
-      }
-      if (line === null) {
-        await new Promise((resolve) => {
-          const timer = setTimeout(() => {
-            waiters = waiters.filter((waiter) => waiter !== done);
-            resolve();
-          }, waitMs);
-          const done = () => {
+        return Promise.resolve(null);
+      return new Promise((resolve) => {
+        const id = nextId++;
+        const timer = setTimeout(stop, timeoutMs);
+        waiting.set(id, {
+          question,
+          answer: (text) => {
             clearTimeout(timer);
-            resolve();
-          };
-          waiters.push(done);
+            resolve(text);
+          }
         });
-      }
-      if (missing)
-        return { missing: true };
-      return line === null ? { missing: false } : { line };
+        if (child)
+          child.stdin?.write(`${id} ${question}
+`);
+        else
+          start(POWERSHELL);
+      });
     },
-    stop: () => {
-      const proc = child;
-      child = null;
-      line = null;
-      proc?.kill();
-    }
+    missing: () => missing,
+    stop
   };
 };
 
@@ -499,8 +720,11 @@ var readDf = async () => {
     return all;
   return unavailable(all.missing ? "tool-missing" : "failed", "df");
 };
-var readDisks = async (platform, container) => {
+var readDisks = async (platform, container, helper) => {
   if (platform === "win32") {
+    const quick = parseHelperDisks(await helper?.ask("disks") ?? "");
+    if (quick)
+      return quick;
     const result = await runPowerShell(WINDOWS_DISKS, WINDOWS_TIMEOUT_MS);
     if (!result.ok)
       return unavailable(result.missing ? "tool-missing" : "failed", "powershell");
@@ -518,11 +742,229 @@ var readDisks = async (platform, container) => {
   return unavailable("unsupported");
 };
 
+// src/service/collectors/details.ts
+import { readdir, realpath } from "node:fs/promises";
+import os2 from "node:os";
+
+// src/service/collectors/parse-hwmon.ts
+var CPU_CHIPS = ["k10temp", "zenpower", "coretemp", "cpu_thermal", "soc_thermal"];
+var WHOLE = /^(Tctl|Tdie|Package id 0)$/;
+var degrees2 = (text) => {
+  const value = Number(text?.trim() || NaN) / 1000;
+  return value > 0 && value < 150 ? value : null;
+};
+var cpuTemperature = (sensors) => {
+  const own = sensors.filter((sensor) => CPU_CHIPS.includes(sensor.chip.trim()));
+  const whole = own.find((sensor) => WHOLE.test(sensor.label?.trim() ?? ""));
+  const readings = (whole ? [whole] : own).map((sensor) => degrees2(sensor.value)).filter((value) => value !== null);
+  return readings.length > 0 ? Math.max(...readings) : null;
+};
+var milliDegrees = degrees2;
+var microWatts = (text) => {
+  const value = Number(text?.trim() || NaN) / 1e6;
+  return value > 0 && value < 2000 ? value : null;
+};
+
+// src/service/collectors/parse-io.ts
+var diskSpeeds = (before, after) => {
+  const speeds = new Map;
+  const seconds = before ? (after.at - before.at) / 1000 : 0;
+  if (!before || seconds <= 0)
+    return speeds;
+  for (const [name, now] of after.disks) {
+    const earlier = before.disks.get(name);
+    if (!earlier || now.read < earlier.read || now.write < earlier.write)
+      continue;
+    speeds.set(name, { read: (now.read - earlier.read) / seconds, write: (now.write - earlier.write) / seconds });
+  }
+  return speeds;
+};
+var parseDiskstats = (text, at) => {
+  const disks = new Map;
+  for (const line of text.split(`
+`)) {
+    const fields = line.trim().split(/\s+/);
+    const name = fields[2];
+    const read = Number(fields[5]);
+    const write = Number(fields[9]);
+    if (!name || !Number.isFinite(read) || !Number.isFinite(write))
+      continue;
+    disks.set(name, { read: read * 512, write: write * 512 });
+  }
+  return { at, disks };
+};
+
+// src/service/collectors/parse-programs.ts
+var processLoads = (before, after, cores) => {
+  const elapsed = before ? after.at - before.at : 0;
+  return [...after.processes].map(([pid, process2]) => {
+    const earlier = before?.processes.get(pid);
+    const base = earlier && earlier.name === process2.name && earlier.cpuMs <= process2.cpuMs ? earlier.cpuMs : 0;
+    return {
+      name: process2.name,
+      cpu: elapsed > 0 && cores > 0 ? Math.min(100, (process2.cpuMs - base) / elapsed / cores * 100) : null,
+      memory: process2.memory
+    };
+  });
+};
+var busiestPrograms = (loads, shown = PROGRAMS_SHOWN) => {
+  const programs = new Map;
+  for (const load of loads) {
+    const program = programs.get(load.name) ?? { name: load.name, count: 0, cpu: null, memory: 0 };
+    program.count += 1;
+    program.memory += load.memory;
+    if (load.cpu !== null)
+      program.cpu = Math.min(100, (program.cpu ?? 0) + load.cpu);
+    programs.set(load.name, program);
+  }
+  const all = [...programs.values()];
+  const byName = (left, right) => left.name.localeCompare(right.name);
+  return {
+    status: "ok",
+    byCpu: all.filter((program) => program.cpu !== null).sort((left, right) => (right.cpu ?? 0) - (left.cpu ?? 0) || byName(left, right)).slice(0, shown),
+    byMemory: [...all].sort((left, right) => right.memory - left.memory || byName(left, right)).slice(0, shown)
+  };
+};
+var parseProcStat = (stat, pageSize = 4096) => {
+  const open = stat.indexOf("(");
+  const close = stat.lastIndexOf(")");
+  if (open < 0 || close < open)
+    return null;
+  const fields = stat.slice(close + 1).trim().split(/\s+/);
+  const user = Number(fields[11]);
+  const system = Number(fields[12]);
+  const pages = Number(fields[21]);
+  if (![user, system, pages].every(Number.isFinite))
+    return null;
+  return { name: stat.slice(open + 1, close), cpuMs: (user + system) * 10, memory: Math.max(0, pages) * pageSize };
+};
+var parsePs = (text, cores) => {
+  const loads = [];
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^\s*(\d+(?:[.,]\d+)?)\s+(\d+)\s+(.+?)\s*$/.exec(line);
+    if (!match?.[1] || !match[3])
+      continue;
+    loads.push({
+      name: match[3],
+      cpu: cores > 0 ? Math.min(100, Number(match[1].replace(",", ".")) / cores) : null,
+      memory: Number(match[2]) * 1024
+    });
+  }
+  return loads;
+};
+
+// src/service/collectors/details.ts
+var readHwmon = async () => {
+  const base = "/sys/class/hwmon";
+  const chips = await readdir(base).catch(() => []);
+  const sensors = await Promise.all(chips.map(async (entry) => {
+    const chip = await readText(`${base}/${entry}/name`);
+    if (!chip)
+      return [];
+    const inputs = (await readdir(`${base}/${entry}`).catch(() => [])).filter((name) => /^temp\d+_input$/.test(name));
+    return Promise.all(inputs.map(async (input) => ({
+      chip,
+      label: await readText(`${base}/${entry}/${input.replace("_input", "_label")}`),
+      value: await readText(`${base}/${entry}/${input}`)
+    })));
+  }));
+  return sensors.flat();
+};
+var readLinuxDevices = async () => {
+  const df = await readDf();
+  const devices = new Map;
+  if (!("ok" in df))
+    return devices;
+  for (const [mount, filesystem] of linuxDevices(df.stdout)) {
+    const real = await realpath(filesystem).catch(() => filesystem);
+    devices.set(mount, real.slice(real.lastIndexOf("/") + 1));
+  }
+  return devices;
+};
+var readLinuxProcesses = async () => {
+  const processes = new Map;
+  const pids = (await readdir("/proc").catch(() => [])).filter((name) => /^\d+$/.test(name));
+  await Promise.all(pids.map(async (pid) => {
+    const stat = await readText(`/proc/${pid}/stat`);
+    const parsed = stat === null ? null : parseProcStat(stat);
+    if (parsed)
+      processes.set(Number(pid), parsed);
+  }));
+  return { at: performance.now(), processes };
+};
+var createDetailsCollector = (platform, helper) => {
+  let previousIo = null;
+  let previousProcesses = null;
+  let devices = null;
+  const speedsSince = (sample) => {
+    const speeds = sample ? diskSpeeds(previousIo, sample) : new Map;
+    if (sample)
+      previousIo = sample;
+    return speeds;
+  };
+  const programsSince = (sample, limitCores) => {
+    const loads = processLoads(previousProcesses, sample, limitCores ?? os2.cpus().length);
+    previousProcesses = sample;
+    return busiestPrograms(loads);
+  };
+  return {
+    sensors: async () => {
+      if (platform === "win32" && helper) {
+        const [io, afterburner] = await Promise.all([helper.ask("io"), helper.ask("afterburner")]);
+        return {
+          speeds: speedsSince(io === null ? null : parseHelperIo(io)),
+          cpuTemperature: parseAfterburner(afterburner ?? "", Date.now()).cpu
+        };
+      }
+      if (platform === "linux") {
+        devices ??= readLinuxDevices();
+        const [names, counters, sensors] = await Promise.all([devices, readText("/proc/diskstats"), readHwmon()]);
+        const byDevice = speedsSince(counters === null ? null : parseDiskstats(counters, performance.now()));
+        const speeds = new Map;
+        for (const [mount, device] of names) {
+          const speed = byDevice.get(device);
+          if (speed)
+            speeds.set(mount, speed);
+        }
+        return { speeds, cpuTemperature: cpuTemperature(sensors) };
+      }
+      return { speeds: new Map, cpuTemperature: null };
+    },
+    programs: async (limitCores) => {
+      if (platform === "win32" && helper) {
+        const text = await helper.ask("programs");
+        const sample = text === null ? null : parseHelperPrograms(text);
+        if (!sample)
+          return helper.missing() ? unavailable("tool-missing", "powershell") : unavailable("failed");
+        return programsSince(sample, limitCores);
+      }
+      if (platform === "linux") {
+        const sample = await readLinuxProcesses();
+        return sample.processes.size > 0 ? programsSince(sample, limitCores) : unavailable("failed");
+      }
+      if (platform === "darwin") {
+        const result = await run(["/bin/ps", "ps"], ["-Aceo", "pcpu=,rss=,comm="]);
+        if (!result.ok)
+          return unavailable(result.missing ? "tool-missing" : "failed", "ps");
+        const loads = parsePs(result.stdout, os2.cpus().length);
+        return loads.length > 0 ? busiestPrograms(loads) : unavailable("failed");
+      }
+      return unavailable("unsupported");
+    },
+    reset: () => {
+      previousIo = null;
+      previousProcesses = null;
+      devices = null;
+    }
+  };
+};
+
 // src/service/collectors/gpu.ts
-import { readdir } from "node:fs/promises";
+import { readdir as readdir2 } from "node:fs/promises";
 
 // src/service/collectors/parse-gpu.ts
 var MIB2 = 1024 * 1024;
+var NO_SENSORS = { temperature: null, power: null, powerLimit: null };
 var percent = (value) => value === null || !Number.isFinite(value) ? null : Math.min(100, Math.max(0, value));
 var numberOrNull = (text) => {
   if (text === undefined)
@@ -546,19 +988,24 @@ var parseIoreg = (text) => {
       name: model?.[1] ?? model?.[2] ?? className,
       utilization: percent(read("Device Utilization %") ?? read("GPU Activity(%)")),
       memUsed: read("In use system memory") ?? read("vramUsedBytes"),
-      memTotal: null
+      memTotal: null,
+      ...NO_SENSORS
     });
   }
   return devices;
 };
+var NVIDIA_QUERY = "name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit";
 var parseNvidiaSmi = (text) => {
   const devices = [];
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim())
       continue;
     const parts = line.split(",").map((part) => part.trim());
-    if (parts.length < 4)
+    if (parts.length < 7)
       continue;
+    const powerLimit = numberOrNull(parts.pop());
+    const power = numberOrNull(parts.pop());
+    const temperature = numberOrNull(parts.pop());
     const total = numberOrNull(parts.pop());
     const used = numberOrNull(parts.pop());
     const utilization = numberOrNull(parts.pop());
@@ -566,7 +1013,10 @@ var parseNvidiaSmi = (text) => {
       name: parts.join(", ") || "NVIDIA GPU",
       utilization: percent(utilization),
       memUsed: used === null ? null : used * MIB2,
-      memTotal: total === null ? null : total * MIB2
+      memTotal: total === null ? null : total * MIB2,
+      temperature,
+      power,
+      powerLimit
     });
   }
   return devices;
@@ -575,85 +1025,40 @@ var parseAmdCards = (cards) => cards.filter((card) => card.vendor?.trim() === "0
   name: `AMD GPU (${card.card})`,
   utilization: percent(numberOrNull(card.busy ?? undefined)),
   memUsed: numberOrNull(card.vramUsed ?? undefined),
-  memTotal: numberOrNull(card.vramTotal ?? undefined)
+  memTotal: numberOrNull(card.vramTotal ?? undefined),
+  temperature: milliDegrees(card.temperature),
+  power: microWatts(card.power),
+  powerLimit: null
 }));
-var asArray = (value) => {
-  if (Array.isArray(value))
-    return value;
-  return value === null || value === undefined ? [] : [value];
-};
-var LUID = /luid_(0x[0-9a-f]+_0x[0-9a-f]+)/i;
-var toNumber = (value) => {
-  if (typeof value === "number")
-    return Number.isFinite(value) ? value : null;
-  if (typeof value === "string")
-    return numberOrNull(value);
-  return null;
-};
-var toName = (value) => typeof value === "string" ? value : null;
-var parseWindowsGpu = (line) => {
-  let parsed;
-  try {
-    parsed = JSON.parse(line);
-  } catch {
-    return null;
-  }
-  if (typeof parsed !== "object" || parsed === null)
-    return null;
-  const record = (value, key) => typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
-  const luidOf = (value) => LUID.exec(toName(record(value, "Name")) ?? "")?.[1]?.toLowerCase() ?? null;
-  const adapters = new Map;
-  for (const engine of asArray(record(parsed, "engines"))) {
-    const luid = luidOf(engine);
-    const value = toNumber(record(engine, "UtilizationPercentage"));
-    if (!luid || value === null)
-      continue;
-    const entry = adapters.get(luid) ?? { utilization: 0, memUsed: null };
-    entry.utilization += value;
-    adapters.set(luid, entry);
-  }
-  for (const row of asArray(record(parsed, "memory"))) {
-    const luid = luidOf(row);
-    const value = toNumber(record(row, "DedicatedUsage"));
-    const entry = luid ? adapters.get(luid) : undefined;
-    if (!entry || value === null)
-      continue;
-    entry.memUsed = (entry.memUsed ?? 0) + value;
-  }
-  const devices = [...adapters.entries()].sort(([left], [right]) => left.localeCompare(right));
-  return devices.map(([, entry], index) => ({
-    name: devices.length === 1 ? "GPU" : `GPU ${index + 1}`,
-    utilization: percent(entry.utilization),
-    memUsed: entry.memUsed,
-    memTotal: null
-  }));
-};
 
 // src/service/collectors/gpu.ts
-var NVIDIA_ARGS = ["--query-gpu=name,utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"];
-var WINDOWS_FIRST_SAMPLE_MS = 8000;
+var NVIDIA_ARGS = [`--query-gpu=${NVIDIA_QUERY}`, "--format=csv,noheader,nounits"];
 var found = (devices) => devices.length > 0 ? { status: "ok", devices } : unavailable("no-device");
-var readNvidia = async (commands) => {
-  const result = await run(commands, NVIDIA_ARGS);
+var readNvidia = async (commands, env) => {
+  const result = await run(commands, NVIDIA_ARGS, undefined, env);
   if (!result.ok)
     return { missing: result.missing };
   return { devices: parseNvidiaSmi(result.stdout) };
 };
 var readAmdCards = async () => {
-  const entries = await readdir("/sys/class/drm").catch(() => []);
+  const entries = await readdir2("/sys/class/drm").catch(() => []);
   const cards = entries.filter((name) => /^card\d+$/.test(name));
   return Promise.all(cards.map(async (card) => {
     const base = `/sys/class/drm/${card}/device`;
-    const [vendor, busy, vramUsed, vramTotal] = await Promise.all([
+    const [monitor] = await readdir2(`${base}/hwmon`).catch(() => []);
+    const sensors = monitor ? `${base}/hwmon/${monitor}` : null;
+    const [vendor, busy, vramUsed, vramTotal, temperature, power] = await Promise.all([
       readText(`${base}/vendor`),
       readText(`${base}/gpu_busy_percent`),
       readText(`${base}/mem_info_vram_used`),
-      readText(`${base}/mem_info_vram_total`)
+      readText(`${base}/mem_info_vram_total`),
+      sensors ? readText(`${sensors}/temp1_input`) : null,
+      sensors ? readText(`${sensors}/power1_average`) : null
     ]);
-    return { card, vendor, busy, vramUsed, vramTotal };
+    return { card, vendor, busy, vramUsed, vramTotal, temperature, power };
   }));
 };
-var createGpuCollector = (platform) => {
+var createGpuCollector = (platform, helper) => {
   if (platform === "darwin") {
     return {
       read: async () => {
@@ -685,27 +1090,35 @@ var createGpuCollector = (platform) => {
       }
     };
   }
-  if (platform === "win32") {
-    const loop = createGpuLoop();
+  if (platform === "win32" && helper) {
+    let previous = null;
     let useNvidia = true;
+    let nvidiaWorks = false;
     return {
       read: async () => {
         if (useNvidia) {
-          const nvidia = await readNvidia(NVIDIA_SMI_WIN32);
-          if ("devices" in nvidia && nvidia.devices.length > 0)
+          const nvidia = await readNvidia(NVIDIA_SMI_WIN32, nvidiaEnv());
+          if ("devices" in nvidia && nvidia.devices.length > 0) {
+            nvidiaWorks = true;
             return { status: "ok", devices: nvidia.devices };
+          }
+          if (nvidiaWorks)
+            return unavailable("failed", "nvidia-smi");
           if ("missing" in nvidia && nvidia.missing)
             useNvidia = false;
         }
-        const sample = await loop.latest(WINDOWS_FIRST_SAMPLE_MS);
-        if ("missing" in sample)
-          return sample.missing ? unavailable("tool-missing", "powershell") : unavailable("failed");
-        const devices = parseWindowsGpu(sample.line);
-        return devices === null ? unavailable("failed") : found(devices);
+        const [counters, afterburner] = await Promise.all([helper.ask("gpu"), helper.ask("afterburner")]);
+        const sample = counters === null ? null : parseHelperGpu(counters);
+        if (!sample)
+          return helper.missing() ? unavailable("tool-missing", "powershell") : unavailable("failed");
+        const devices = windowsGpus(previous, sample);
+        previous = sample;
+        return found(withAfterburner(devices, parseAfterburner(afterburner ?? "", Date.now())));
       },
       stop: () => {
         useNvidia = true;
-        loop.stop();
+        nvidiaWorks = false;
+        previous = null;
       }
     };
   }
@@ -744,22 +1157,15 @@ var sustainedHigh = (history) => {
 var evaluateWarnings = (input) => {
   const warnings = [];
   if (input.cpu.status === "ok" && sustainedHigh(input.cpuHistory)) {
-    warnings.push({ kind: "cpu", target: null, level: "warn" });
+    warnings.push({ kind: "cpu", level: "warn" });
   }
   if (input.memory.status === "ok" && input.memory.total > 0) {
     const level = levelForPercent(input.memory.used / input.memory.total * 100);
     if (level)
-      warnings.push({ kind: "memory", target: null, level });
+      warnings.push({ kind: "memory", level });
   }
   if (sustainedHigh(input.gpuHistory)) {
-    warnings.push({ kind: "gpu", target: null, level: "warn" });
-  }
-  if (input.disks.status === "ok") {
-    for (const disk of input.disks.items) {
-      const level = levelForPercent(diskPercent(disk));
-      if (level)
-        warnings.push({ kind: "disk", target: disk.mount, level });
-    }
+    warnings.push({ kind: "gpu", level: "warn" });
   }
   return warnings;
 };
@@ -812,7 +1218,25 @@ var createSampler = (deps) => {
   let disks = freshSource();
   let disksDueAt = 0;
   let cpuHistory = [];
+  let memoryHistory = [];
   let gpuHistory = [];
+  let diskHistory = [];
+  let detailsUntil = 0;
+  let programs = freshSource();
+  let programsRead = false;
+  let programsDueAt = 0;
+  let programsBusy = false;
+  let speeds = new Map;
+  let temperature = null;
+  let sensorsBusy = false;
+  const clearDetails = () => {
+    programs = freshSource();
+    programsRead = false;
+    programsDueAt = 0;
+    speeds = new Map;
+    temperature = null;
+    deps.details.reset();
+  };
   const reset = () => {
     cpu = freshSource();
     memory = freshSource();
@@ -820,7 +1244,11 @@ var createSampler = (deps) => {
     disks = freshSource();
     disksDueAt = 0;
     cpuHistory = [];
+    memoryHistory = [];
     gpuHistory = [];
+    diskHistory = [];
+    detailsUntil = 0;
+    clearDetails();
     snapshot = null;
   };
   const stop = () => {
@@ -830,10 +1258,44 @@ var createSampler = (deps) => {
     cancelTimer?.();
     cancelTimer = null;
     deps.gpu.stop();
+    deps.stopHelpers();
     reset();
+  };
+  const readDetails = (current, now) => {
+    if (now >= detailsUntil) {
+      if (programsRead || speeds.size > 0 || temperature !== null)
+        clearDetails();
+      return;
+    }
+    if (!sensorsBusy) {
+      sensorsBusy = true;
+      deps.details.sensors().then((reading) => {
+        if (current !== generation)
+          return;
+        speeds = reading.speeds;
+        temperature = reading.cpuTemperature;
+      }, () => {
+        return;
+      }).finally(() => {
+        sensorsBusy = false;
+      });
+    }
+    if (!programsBusy && now >= programsDueAt && due(programs, now)) {
+      programsBusy = true;
+      programsDueAt = programsRead ? now + PROGRAMS_INTERVAL_MS : now;
+      safely(() => deps.details.programs(cpu.value.status === "ok" ? cpu.value.limitCores : null)).then((result) => {
+        if (current !== generation)
+          return;
+        settle(programs, result, deps.now());
+        programsRead = true;
+      }).finally(() => {
+        programsBusy = false;
+      });
+    }
   };
   const tick = async (current) => {
     const now = deps.now();
+    readDetails(current, now);
     const readDisks = due(disks, now) && now >= disksDueAt;
     const [cpuResult, memoryResult, gpuResult, diskResult] = await Promise.all([
       due(cpu, now) ? safely(deps.cpuMem.cpu) : null,
@@ -855,19 +1317,22 @@ var createSampler = (deps) => {
       disksDueAt = settledAt + DISK_INTERVAL_MS;
     }
     pushHistory(cpuHistory, cpu.value.status === "ok" ? cpu.value.total : null);
+    pushHistory(memoryHistory, memoryPercent(memory.value));
     pushHistory(gpuHistory, busiestGpu(gpu.value));
+    pushHistory(diskHistory, speeds.size > 0 ? [...speeds.values()].reduce((sum, speed) => sum + speed.read + speed.write, 0) : null);
     snapshot = {
       sampledAt: settledAt,
       environment: { platform: deps.platform, container: deps.container },
-      cpu: cpu.value,
+      cpu: cpu.value.status === "ok" ? { ...cpu.value, temperature } : cpu.value,
       memory: memory.value,
       gpus: gpu.value,
       disks: disks.value,
-      history: { cpu: [...cpuHistory], gpu: [...gpuHistory] },
+      diskSpeeds: Object.fromEntries(speeds),
+      programs: programsRead ? programs.value : null,
+      history: { cpu: [...cpuHistory], memory: [...memoryHistory], gpu: [...gpuHistory], disk: [...diskHistory] },
       warnings: evaluateWarnings({
         cpu: cpu.value,
         memory: memory.value,
-        disks: disks.value,
         cpuHistory,
         gpuHistory
       })
@@ -904,8 +1369,10 @@ var createSampler = (deps) => {
     })();
   };
   return {
-    stats: async () => {
+    stats: async (details = false) => {
       lastRequest = deps.now();
+      if (details)
+        detailsUntil = lastRequest + DETAILS_STOP_MS;
       if (!active)
         first = start();
       if (first)
@@ -929,6 +1396,7 @@ if (!port || !token) {
 var platform = currentPlatform();
 var container = await detectContainer(platform);
 var now = () => Date.now();
+var helper = platform === "win32" ? createHelper() : null;
 var sampler = createSampler({
   now,
   wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -939,8 +1407,10 @@ var sampler = createSampler({
   platform,
   container,
   cpuMem: createCpuMemCollector(platform, container, now),
-  gpu: createGpuCollector(platform),
-  disks: () => readDisks(platform, container)
+  gpu: createGpuCollector(platform, helper),
+  disks: () => readDisks(platform, container, helper),
+  details: createDetailsCollector(platform, helper),
+  stopHelpers: () => helper?.stop()
 });
 var send = (res, status, body) => {
   res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -951,13 +1421,13 @@ var server = http.createServer((req, res) => {
     send(res, 401, { error: "unauthorized" });
     return;
   }
-  const { pathname } = new URL(req.url ?? "/", "http://127.0.0.1");
+  const { pathname, searchParams } = new URL(req.url ?? "/", "http://127.0.0.1");
   if (pathname === "/health") {
     send(res, 200, { ok: true });
     return;
   }
   if (pathname === "/stats" && req.method === "GET") {
-    sampler.stats().then((stats) => send(res, 200, stats), () => send(res, 503, { error: "not-ready" }));
+    sampler.stats(searchParams.get("details") === "1").then((stats) => send(res, 200, stats), () => send(res, 503, { error: "not-ready" }));
     return;
   }
   send(res, 404, { error: "not-found" });
