@@ -1,6 +1,6 @@
-// Four tiles, and below them the details of the one that is chosen. The Work
-// Status section shows the same view as the rail panel, set tighter.
-import { mountProgress } from '@openchamber/sdk/ui';
+// Four full-width tiles, one under the other. Each opens inside itself, and
+// several can be open. This is all of the Work Status section.
+import { mountProgress, type ProgressHandle } from '@openchamber/sdk/ui';
 
 import { format, type Messages } from '../i18n/messages.ts';
 import {
@@ -15,11 +15,12 @@ import {
 } from './format.ts';
 import type { FrameContext } from './host.ts';
 import { sparkline, SPARKLINE_CSS } from './sparkline.ts';
-import { createMeter, element } from './ui.ts';
+import { chevron, createMeter, element, toneFor } from './ui.ts';
 import {
   busiestGpu,
   diskPercent,
   fullestDisk,
+  levelForPercent,
   memoryPercent,
   type GpuDevice,
   type Program,
@@ -28,70 +29,59 @@ import {
   type WarningLevel,
 } from '../shared/stats.ts';
 
+// OpenChamber shows at most 480 px before the section scrolls. The sizes below
+// are set so that one open tile fits, also the CPU with 32 threads.
 export const TILES_CSS = `${SPARKLINE_CSS}
-#root{container-type:inline-size}
-.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.tile{position:relative;display:flex;flex-direction:column;min-width:0;height:6.6rem;padding:8px 11px 0;overflow:hidden;border:0;border-radius:var(--oc-radius,10px);font:inherit;text-align:left;cursor:pointer;color:var(--oc-muted);background:color-mix(in srgb,var(--oc-fg) 4%,transparent)}
-.tile:hover{background:color-mix(in srgb,var(--oc-fg) 7%,transparent)}
-.tile[aria-pressed="true"]{color:var(--oc-fg);background:color-mix(in srgb,var(--oc-fg) 11%,transparent)}
-.tile:focus-visible{outline:1px solid var(--oc-muted);outline-offset:1px}
-.tile-head{display:flex;justify-content:space-between;gap:8px;min-width:0;font-size:.8125rem}
-.tile-head>:first-child{flex:none}
-.tile-head>:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tile-value{font-size:1.45rem;font-weight:600;line-height:1.25;color:var(--oc-fg);white-space:nowrap}
-.tile .spark{position:absolute;left:0;right:0;bottom:0}
+.tile{border-radius:10px;overflow:hidden;background:color-mix(in srgb,var(--oc-fg) 4%,transparent)}
+.tile+.tile{margin-top:6px}
+.tile.open{background:color-mix(in srgb,var(--oc-fg) 9%,transparent)}
+.face{display:block;width:100%;height:60px;margin:0;padding:6px 0 0;border:0;border-radius:10px;font:inherit;text-align:left;cursor:pointer;color:inherit;background:none}
+.face:hover{background:color-mix(in srgb,var(--oc-fg) 4%,transparent)}
+.face:focus-visible{outline:1px solid var(--oc-muted);outline-offset:-1px}
+.face-top{display:grid;grid-template-columns:auto auto minmax(0,1fr) 11px;gap:8px;align-items:center;height:22px;padding:0 10px 0 11px}
+.value{font-size:18px;font-weight:600;line-height:1.2;white-space:nowrap}
+.side{overflow:hidden;text-align:right;text-overflow:ellipsis;white-space:nowrap;color:var(--oc-muted);font-size:11.5px}
+.fill{margin:4px 11px 0}
+.fill .oc-sdk-progress,.meter .oc-sdk-progress,.programs .oc-sdk-progress{margin:0}
+.tile .oc-sdk-progress-track{height:5px;background:color-mix(in srgb,var(--oc-fg) 13%,transparent)}
+.face .spark{height:21px;margin-top:2px}
+.chevron{width:11px;height:11px;fill:none;stroke:var(--oc-muted);stroke-width:1.6;transition:transform .15s}
+[aria-expanded="true"] .chevron{transform:rotate(90deg)}
+@media (prefers-reduced-motion:reduce){.chevron{transition:none}}
 .warn{color:var(--oc-warning-text)!important}
 .critical{color:var(--oc-error-text)!important}
-.pane{display:flex;flex-direction:column;gap:12px;margin-top:16px}
-.head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;min-width:0}
-.head>:first-child{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pane{display:flex;flex-direction:column;gap:6px;padding:7px 11px 9px;line-height:1.25}
+.head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;min-width:0}
+.head>:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .head>:last-child{flex:none}
-.note{color:var(--oc-muted);font-size:.8125rem}
-.cores{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:3px}
-.core{display:grid;place-items:center;height:1.9rem;border-radius:4px;font-size:.75rem;color:var(--oc-fg)}
+.note{color:var(--oc-muted);font-size:11.5px}
+.cores{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:2px}
+.core{display:grid;place-items:center;height:18px;border-radius:4px;font-size:11px;color:var(--oc-fg)}
 .cores[data-many]{grid-template-columns:repeat(16,minmax(0,1fr))}
-.cores[data-many] .core{height:1rem;font-size:0}
-.programs{display:grid;grid-template-columns:minmax(0,1fr) minmax(56px,30%) auto;column-gap:12px;row-gap:7px;align-items:center}
+.cores[data-many] .core{height:12px;font-size:0}
+.programs{display:grid;grid-template-columns:minmax(0,1fr) 28% auto;gap:3px 8px;align-items:center}
 .programs .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .programs .amount{text-align:right;color:var(--oc-muted)}
-.facts{display:flex;flex-wrap:wrap;gap:8px 24px}
-.facts span{display:block;color:var(--oc-muted);font-size:.8125rem}
+.facts{display:flex;flex-wrap:wrap;gap:4px 22px}
+.facts span{display:block;color:var(--oc-muted);font-size:11.5px}
 .facts b{font-weight:600}
-.device{display:flex;flex-direction:column;gap:9px}
-.device+.device{padding-top:12px;border-top:1px solid var(--oc-border)}
-table{width:100%;border-collapse:collapse;table-layout:auto}
-th,td{padding:5px 0 5px 10px;text-align:right;font-weight:400;white-space:nowrap}
-th{color:var(--oc-muted);font-size:.8125rem}
-th:first-child,td:first-child{padding-left:0;text-align:left;width:100%;max-width:0;overflow:hidden;text-overflow:ellipsis}
-tr+tr td{border-top:1px solid var(--oc-border)}
-@container (min-width:560px){
-  .tiles{grid-template-columns:repeat(4,minmax(0,1fr))}
+.device{display:flex;flex-direction:column;gap:6px}
+.device+.device{padding-top:8px;border-top:1px solid var(--oc-border)}
+.disk{display:grid;gap:3px}
+.disk+.disk{margin-top:2px}
+.wait{display:flex;align-items:center;gap:8px;color:var(--oc-muted);min-height:20px}
+@container (min-width:420px){
   .cores{grid-template-columns:repeat(16,minmax(0,1fr))}
   .cores[data-many]{grid-template-columns:repeat(32,minmax(0,1fr))}
 }
-.compact .tiles{gap:6px}
-.compact .tile{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:start;column-gap:6px;height:3.9rem;padding:5px 8px 0;border-radius:8px}
-.compact .tile-head{display:contents}
-.compact .tile-head>:first-child{grid-column:1/-1;font-size:.75rem;line-height:1.3}
-.compact .tile-head>:last-child{grid-area:2/2;align-self:baseline;text-align:right;font-size:.6875rem}
-.compact .tile-value{grid-area:2/1;align-self:baseline;font-size:1rem}
-.compact .tile .spark{height:16px}
-.compact .pane{gap:7px;margin-top:9px}
-.compact .cores{gap:2px}
-.compact .core{height:1.25rem;border-radius:3px;font-size:.6875rem}
-.compact .cores[data-many] .core{height:.75rem}
-.compact .programs{row-gap:3px;column-gap:8px;grid-template-columns:minmax(0,1fr) 28% auto}
-.compact .note{font-size:.75rem}
-.compact th,.compact td{padding:3px 0 3px 7px}
-.compact th{font-size:.6875rem}
-.compact th:first-child,.compact td:first-child{padding-left:0}
-.compact .facts{gap:4px 20px}
 `;
 
 const TILES = ['cpu', 'memory', 'gpu', 'disks'] as const;
 export type TileId = (typeof TILES)[number];
 
 export const isTileId = (value: unknown): value is TileId => TILES.some((id) => id === value);
+/** Up to this many threads leave room for the processor's name; past it the tooltip has it. */
+const CORES_WITH_NAME = 16;
 /** Past this many threads the numbers no longer fit; the colour and the tooltip still tell. */
 const CORES_WITH_NUMBERS = 64;
 
@@ -100,7 +90,11 @@ type TileFace = {
   value: string;
   /** Small text on the right: a temperature, what is free. */
   side: string;
+  /** How full or busy, for the bar; `null` hides it. */
+  percent: number | null;
   level: WarningLevel | null;
+  /** The tooltip: what a warning means, or the disk behind the number. */
+  hint: string;
   history: (number | null)[];
   top?: number;
 };
@@ -111,7 +105,7 @@ const levelOf = (stats: Stats, kind: 'cpu' | 'memory' | 'gpu'): WarningLevel | n
   stats.warnings.find((warning) => warning.kind === kind)?.level ?? null;
 
 const missingFace = (title: string, source: Unavailable, t: Messages): TileFace =>
-  ({ title, value: NO_VALUE, side: describeUnavailable(source, t), level: null, history: [] });
+  ({ title, value: NO_VALUE, side: describeUnavailable(source, t), percent: null, level: null, hint: describeUnavailable(source, t), history: [] });
 
 /** The busiest card speaks for all of them. */
 const leadingGpu = (devices: GpuDevice[]): GpuDevice | undefined =>
@@ -125,7 +119,9 @@ const faceOf = (id: TileId, stats: Stats, t: Messages, locale: string): TileFace
       title: t.cpu,
       value: formatPercent(cpu.total, locale),
       side: cpu.temperature === null ? '' : formatDegrees(cpu.temperature, locale),
+      percent: cpu.total,
       level: levelOf(stats, 'cpu'),
+      hint: levelOf(stats, 'cpu') ? t.warnCpu : '',
       history: history.cpu,
     };
   }
@@ -135,7 +131,9 @@ const faceOf = (id: TileId, stats: Stats, t: Messages, locale: string): TileFace
       title: t.memory,
       value: formatPercent(memoryPercent(memory) ?? 0, locale),
       side: format(t.freeSpace, { n: formatBytes(memory.total - memory.used, locale) }),
+      percent: memoryPercent(memory),
       level: levelOf(stats, 'memory'),
+      hint: levelOf(stats, 'memory') ? t.warnMemory : '',
       history: history.memory,
     };
   }
@@ -147,18 +145,23 @@ const faceOf = (id: TileId, stats: Stats, t: Messages, locale: string): TileFace
       title: t.gpu,
       value: busiest === null ? NO_VALUE : formatPercent(busiest, locale),
       side: temperature === null ? '' : formatDegrees(temperature, locale),
+      percent: busiest,
       level: levelOf(stats, 'gpu'),
+      hint: levelOf(stats, 'gpu') ? t.warnGpu : '',
       history: history.gpu,
     };
   }
   if (disks.status !== 'ok') return missingFace(t.disks, disks, t);
   const disk = fullestDisk(disks);
-  if (!disk) return { title: t.disks, value: NO_VALUE, side: t.noDisks, level: null, history: [] };
+  if (!disk) return { title: t.disks, value: NO_VALUE, side: t.noDisks, percent: null, level: null, hint: '', history: [] };
+  const percent = diskPercent(disk);
   return {
     title: t.disks,
     value: formatBytes(disk.total - disk.used, locale),
     side: format(t.freeOn, { target: disk.mount === '/' ? t.systemDisk : disk.label && !/^[A-Z]:$/i.test(disk.mount) ? disk.label : disk.mount }),
-    level: null,
+    percent,
+    level: levelForPercent(percent),
+    hint: `${diskName(disk, t)}: ${format(t.usedOfTotal, { used: formatPercent(percent, locale), total: formatBytes(disk.total, locale) })}`,
     history: history.disk,
     // No fixed limit exists for a disk's speed; the busiest moment shown fills the height.
     top: Math.max(1024 ** 2, ...history.disk.map((point) => point ?? 0)),
@@ -200,14 +203,23 @@ const programsList = (stats: Stats, by: 'cpu' | 'memory', t: Messages, locale: s
 const cpuPane = (stats: Stats, t: Messages, locale: string): HTMLElement[] => {
   const { cpu } = stats;
   if (cpu.status !== 'ok') return [unavailableLine(cpu, t)];
-  const nodes = [head(cpu.model ?? t.cpu, cpu.limitCores !== null
+  const model = cpu.model ?? t.cpu;
+  const size = cpu.limitCores !== null
     ? format(t.coreLimit, { n: formatCores(cpu.limitCores, locale) })
-    : format(t.threads, { n: cpu.cores }))];
+    : format(t.threads, { n: cpu.cores });
+  const nodes: HTMLElement[] = [];
+  if (cpu.perCore.length <= CORES_WITH_NAME) {
+    const name = head(model, size);
+    name.classList.add('note');
+    name.title = model;
+    nodes.push(name);
+  }
   if (cpu.perCore.length > 1) {
     const cores = element('div', 'cores');
     if (cpu.perCore.length > CORES_WITH_NUMBERS) cores.dataset.many = '';
     cores.setAttribute('role', 'img');
     cores.setAttribute('aria-label', t.perCore);
+    cores.title = `${model}, ${size}`;
     cpu.perCore.forEach((value, index) => {
       const core = element('div', 'core', String(Math.round(value)));
       core.title = `#${index + 1}: ${formatPercent(value, locale)}`;
@@ -253,7 +265,7 @@ const gpuPane = (stats: Stats, t: Messages, locale: string): HTMLElement[] => {
         label: t.memory,
         percent: (device.memUsed / device.memTotal) * 100,
         value: format(t.usedOfTotal, { used: formatBytes(device.memUsed, locale), total: formatBytes(device.memTotal, locale) }),
-        level: null,
+        level: levelForPercent((device.memUsed / device.memTotal) * 100),
       });
     }
     // Only what the card tells: a value nobody shares leaves no gap.
@@ -283,26 +295,25 @@ const disksPane = (stats: Stats, t: Messages, locale: string): HTMLElement[] => 
   const { disks, diskSpeeds } = stats;
   if (disks.status !== 'ok') return [unavailableLine(disks, t)];
   if (disks.items.length === 0) return [element('div', 'unavailable', t.noDisks)];
-  const speeds = Object.keys(diskSpeeds).length > 0;
-  const table = element('table');
-  const titles = element('tr');
-  titles.append(...[t.disk, t.free, t.full, ...(speeds ? [t.read, t.write] : [])].map((text) => element('th', '', text)));
-  table.append(titles);
-  for (const disk of disks.items) {
+  return disks.items.map((disk) => {
     const percent = diskPercent(disk);
-    const row = element('tr');
-    const name = element('td', '', diskName(disk, t));
-    name.title = `${diskName(disk, t)}: ${format(t.usedOfTotal, { used: formatBytes(disk.used, locale), total: formatBytes(disk.total, locale) })}`;
-    row.append(name,
-      element('td', '', formatBytes(disk.total - disk.used, locale)),
-      element('td', '', formatPercent(percent, locale)));
-    if (speeds) {
-      const speed = diskSpeeds[disk.mount];
-      row.append(...[speed?.read, speed?.write].map((value) => element('td', '', value === undefined ? NO_VALUE : formatSpeed(value, locale))));
-    }
-    table.append(row);
-  }
-  return speeds ? [table, element('div', 'note', t.speedNote)] : [table];
+    const level = levelForPercent(percent);
+    const speed = diskSpeeds[disk.mount];
+    const node = element('div', 'disk');
+    node.title = `${diskName(disk, t)}: ${format(t.usedOfTotal, { used: formatBytes(disk.used, locale), total: formatBytes(disk.total, locale) })}`;
+    const bar = element('div');
+    mountProgress(bar, { value: percent, tone: toneFor(level), label: undefined });
+    bar.setAttribute('aria-hidden', 'true');
+    const below = element('div', 'head note');
+    below.append(
+      element('span', level ?? '', formatPercent(percent, locale)),
+      element('span', '', speed
+        ? `${t.read} ${formatSpeed(speed.read, locale)} \u00b7 ${t.write} ${formatSpeed(speed.write, locale)} MB/s`
+        : ''),
+    );
+    node.append(head(diskName(disk, t), format(t.freeSpace, { n: formatBytes(disk.total - disk.used, locale) })), bar, below);
+    return node;
+  });
 };
 
 const PANES = { cpu: cpuPane, memory: memoryPane, gpu: gpuPane, disks: disksPane };
@@ -312,76 +323,81 @@ type ReadyContext = Omit<FrameContext, 'state'> & { stats: Stats };
 export type TilesView = {
   nodes: HTMLElement[];
   update: (context: ReadyContext) => void;
-  /** `null` closes the details. */
-  choose: (id: TileId | null) => void;
+  setOpen: (ids: TileId[]) => void;
 };
 
 /**
  * The tiles stay the same elements for as long as the frame lives, so a click
- * or the keyboard's focus never falls between two readings. With `onChoose` a
- * click on the open tile closes it, and every choice is reported.
+ * or the keyboard's focus never falls between two readings.
  */
-export const createTiles = (onChoose?: (id: TileId | null) => void): TilesView => {
-  let chosen: TileId | null = 'cpu';
+export const createTiles = (onToggle: (open: TileId[]) => void): TilesView => {
+  let open = new Set<TileId>(['cpu']);
   let latest: ReadyContext | null = null;
 
   const tiles = new Map(TILES.map((id) => {
-    const node = element('button', 'tile');
-    node.type = 'button';
+    const node = element('div', 'tile');
+    const button = element('button', 'face');
+    button.type = 'button';
+    const top = element('div', 'face-top');
+    const value = element('span', 'value');
     const title = element('span');
-    const side = element('span');
-    const top = element('div', 'tile-head');
-    top.append(title, side);
-    const value = element('div', 'tile-value');
+    const side = element('span', 'side');
+    top.append(value, title, side, chevron());
+    const fill = element('div', 'fill');
+    // The number beside it says the same.
+    fill.setAttribute('aria-hidden', 'true');
+    const bar: ProgressHandle = mountProgress(fill, { value: 0, tone: 'primary', label: undefined });
     const graph = element('div');
-    node.append(top, value, graph);
-    node.addEventListener('click', () => {
-      choose(onChoose && chosen === id ? null : id);
-      onChoose?.(chosen);
+    button.append(top, fill, graph);
+    const pane = element('div', 'pane');
+    pane.id = `details-${id}`;
+    button.setAttribute('aria-controls', pane.id);
+    node.append(button, pane);
+    button.addEventListener('click', () => {
+      if (!open.delete(id)) open.add(id);
+      draw();
+      onToggle([...open]);
     });
-    return [id, { node, title, side, value, graph }];
+    return [id, { node, button, value, title, side, fill, bar, graph, pane }];
   }));
-  const tileRow = element('div', 'tiles');
-  tileRow.append(...[...tiles.values()].map((tile) => tile.node));
-  const pane = element('div', 'pane');
   const containerNote = element('div', 'note');
-  containerNote.style.marginBottom = '8px';
+  containerNote.style.marginBottom = '6px';
   containerNote.hidden = true;
 
   const draw = () => {
     if (!latest) return;
     const { stats, t, locale } = latest;
-    const warningTexts = { cpu: t.warnCpu, memory: t.warnMemory, gpu: t.warnGpu };
     for (const [id, tile] of tiles) {
       const face = faceOf(id, stats, t, locale);
-      tile.node.setAttribute('aria-pressed', String(id === chosen));
-      tile.node.title = face.level && id !== 'disks' ? warningTexts[id] : '';
+      const isOpen = open.has(id);
+      tile.node.classList.toggle('open', isOpen);
+      tile.button.setAttribute('aria-expanded', String(isOpen));
+      tile.button.title = face.hint;
       tile.title.textContent = face.title;
       tile.side.textContent = face.side;
-      tile.side.title = face.side;
       tile.value.textContent = face.value;
-      tile.value.className = `tile-value${face.level ? ` ${face.level}` : ''}`;
+      tile.value.className = `value${face.level ? ` ${face.level}` : ''}`;
+      tile.fill.style.visibility = face.percent === null ? 'hidden' : '';
+      tile.bar.update({ value: face.percent ?? 0, tone: toneFor(face.level), label: undefined });
       tile.graph.replaceChildren(...(face.history.some((point) => point !== null)
-        ? [sparkline(face.history, `${face.title} – ${t.history}`, face.top)]
+        ? [sparkline(face.history, `${face.title} - ${t.history}`, face.top)]
         : []));
+      tile.pane.hidden = !isOpen;
+      tile.pane.replaceChildren(...(isOpen ? PANES[id](stats, t, locale) : []));
     }
-    pane.hidden = chosen === null;
-    pane.replaceChildren(...(chosen === null ? [] : PANES[chosen](stats, t, locale)));
     containerNote.textContent = stats.environment.container ? `${t.container}: ${t.containerHint}` : '';
     containerNote.hidden = !stats.environment.container;
   };
 
-  const choose = (id: TileId | null) => {
-    chosen = id;
-    draw();
-  };
-
   return {
-    nodes: [containerNote, tileRow, pane],
+    nodes: [containerNote, ...[...tiles.values()].map((tile) => tile.node)],
     update: (context) => {
       latest = context;
       draw();
     },
-    choose,
+    setOpen: (ids) => {
+      open = new Set(ids);
+      draw();
+    },
   };
 };

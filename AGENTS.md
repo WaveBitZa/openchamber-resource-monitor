@@ -1,6 +1,6 @@
 # AGENTS.md
 
-OpenChamber extension (SDK `@openchamber/sdk`, manifest in `package.json` → `openchamber`). A host-spawned Node service measures; two sandboxed iframes draw.
+OpenChamber extension (SDK `@openchamber/sdk`, manifest in `package.json` → `openchamber`). A host-spawned Node service measures; one sandboxed iframe draws.
 
 ## Layout
 
@@ -10,12 +10,13 @@ OpenChamber extension (SDK `@openchamber/sdk`, manifest in `package.json` → `o
 - `details.ts`: programs, disk speeds and the CPU temperature. Measured only while a frame asks with `?details=1`.
 - `windows.ts`: one long-lived PowerShell helper that sleeps until it is asked a question on its standard input.
 - `src/frame/`: shared frame code: host wiring, poller, `/stats` boundary check, formatting, UI helpers.
-- `src/frame/tiles.ts`: the tiles and their details, drawn by both frames; `.compact` sets them tighter for the Work Status section.
-- `src/panel/`, `src/status/`: the rail panel and the Work Status section. The section is where people look, so everything must be there; OpenChamber lets it grow to 480 px.
+- `src/frame/tiles.ts`: the four tiles, each opening inside itself.
+- `src/status/`: the Work Status section, the whole interface. There is no rail panel or icon: the manifest leaves out `panel.entry` on purpose. OpenChamber lets the section grow to 480 px (320 px before about 2.7.3), then it scrolls; one open tile must fit in 480 px, also the CPU with 32 threads.
+- The manifest's `statusSection.height` stays at 320 or less, or older OpenChamber versions refuse the package.
 - `src/i18n/messages.ts`: all 13 OpenChamber locales.
 - `test/`: `bun test`; `test/fixtures/` holds real tool output.
 - `scripts/demo.ts`: invented values for the pictures in the README (`?demo` in the preview). Never take those pictures from a real machine.
-- `scripts/build.ts` builds `dist/`; `scripts/smoke.mjs` starts the built service and checks a live answer; `scripts/preview.ts` hosts both frames in a browser.
+- `scripts/build.ts` builds `dist/`; `scripts/smoke.mjs` starts the built service and checks a live answer; `scripts/preview.ts` hosts the section in a browser.
 
 ## Commands
 
@@ -23,7 +24,7 @@ OpenChamber extension (SDK `@openchamber/sdk`, manifest in `package.json` → `o
 bun run check              # typecheck + tests + build
 node scripts/smoke.mjs     # smoke test against this machine
 SMOKE_RUNTIME=bun node scripts/smoke.mjs
-bun run preview            # frames in a browser via a stand-in host (scripts/preview.ts)
+bun run preview            # the section in a browser via a stand-in host (scripts/preview.ts)
 ```
 
 The preview only polls while its tab is visible, like inside OpenChamber.

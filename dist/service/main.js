@@ -17,9 +17,9 @@ var FAILURES_BEFORE_UNAVAILABLE = 3;
 var WARN_PERCENT = 90;
 var CRITICAL_PERCENT = 95;
 var levelForPercent = (percent) => {
-  if (percent >= CRITICAL_PERCENT)
+  if (Math.round(percent) >= CRITICAL_PERCENT)
     return "critical";
-  if (percent >= WARN_PERCENT)
+  if (Math.round(percent) >= WARN_PERCENT)
     return "warn";
   return null;
 };

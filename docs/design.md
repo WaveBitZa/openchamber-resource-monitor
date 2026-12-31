@@ -1,14 +1,14 @@
 # Design
 
-Written by Alexander Fuchs for System Monitor 1.0 and kept up to date for Resource Monitor 2.0.
+Written by Alexander Fuchs for System Monitor 1.0 and kept up to date for Resource Monitor.
 
 ## Goal
 
-An OpenChamber extension for all users that shows the load of the machine OpenChamber runs on: a detailed rail panel and a compact section in the Work Status panel. macOS, Linux and Windows. All OpenChamber languages. Fixed thresholds, no settings.
+An OpenChamber extension for all users that shows the load of the machine OpenChamber runs on: one section in the Work Status panel, with tiles that open for the details. macOS, Linux and Windows. All OpenChamber languages. Fixed thresholds, no settings.
 
 ## Approach
 
-The service measures and computes; the frames only draw. One service per OpenChamber instance samples every 2 s while a frame asks, keeps a 60-point ring buffer (2 minutes) and evaluates the warning rules. Both frames fetch the same finished snapshot from `GET /stats`, so they never disagree and the history survives closing the panel. Rejected: frames computing deltas themselves (duplicate logic, diverging views); a native helper binary (cross-compilation, unsigned binaries, no clear gain).
+The service measures and computes; the frame only draws. One service per OpenChamber instance samples every 2 s while the frame asks, keeps a 60-point ring buffer (2 minutes) and evaluates the warning rules. The frame fetches a finished snapshot from `GET /stats`, so every open window shows the same and the history survives folding the section. Rejected: the frame computing deltas themselves (duplicate logic, diverging views); a native helper binary (cross-compilation, unsigned binaries, no clear gain).
 
 ## Contract
 
@@ -31,9 +31,13 @@ See the README table. Decisions worth knowing:
 - Windows: one long-lived PowerShell helper reads raw performance counters through .NET's `ReadCategory()` when it is asked, and sleeps in between. The WMI classes over the same counters kept `WmiPrvSE` busy for seconds per reading. .NET takes the English counter names on every Windows language. The helper ends when its input closes, so with the service.
 - MSI Afterburner publishes its readings in shared memory (`MAHMSharedMemory`). It is only read, only while Afterburner runs, and only used for a graphics card when there is no doubt which card is meant. Reading the CPU temperature without such a program needs a driver, which this extension will not install.
 
-## Warnings and badge
+## Interface
 
-Memory: warn at 90 %, critical at 95 %. Disks do not warn: their free space is always in sight and rarely changes. CPU and GPU: warn after 60 s at or above 90 %. The badge counts active warnings; the status section sets it only when the set of warnings changes, so opening the panel (which clears it) does not bring it straight back.
+Four full-width tiles, each with the number, a bar, a chart and its details inside. A rail panel existed until 2.1; it was removed because it repeated the section. Without it there is no rail icon and no badge.
+
+## Warnings
+
+Memory, disks and GPU memory: yellow at 90 %, red at 95 %. CPU and GPU: yellow after 60 s at or above 90 %, because a short peak is normal. Swap has no colour: macOS grows it as needed, so it is nearly always almost full.
 
 ## Out of scope
 

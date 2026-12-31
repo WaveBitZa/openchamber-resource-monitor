@@ -9,7 +9,6 @@ import {
   RETRY_UNAVAILABLE_MS,
   SAMPLE_INTERVAL_MS,
   unavailable,
-  warningKey,
   type CpuStats,
   type Disk,
   type GpuStats,
@@ -252,12 +251,5 @@ describe('warnings', () => {
     ]);
     expect(evaluateWarnings({ cpu: cpuOk(1), memory: memoryOk(96), cpuHistory: [], gpuHistory: [] }))
       .toEqual([{ kind: 'memory', level: 'critical' }]);
-  });
-
-  test('the badge key ignores order', () => {
-    const a = { kind: 'cpu' as const, level: 'warn' as const };
-    const b = { kind: 'memory' as const, level: 'critical' as const };
-    expect(warningKey([a, b])).toBe(warningKey([b, a]));
-    expect(warningKey([])).toBe('');
   });
 });

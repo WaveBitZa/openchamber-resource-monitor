@@ -1,14 +1,14 @@
-// Preview both frames in a normal browser, without OpenChamber.
+// Preview the section in a normal browser, without OpenChamber.
 //
 //   bun run preview            # http://127.0.0.1:4790
 //   bun run preview -- 4800    # another port
 //
 // In the address: ?demo shows invented values (for the pictures in the README),
-// ?light the light theme, ?width=720 a wide panel, ?tile=disks another tile,
-// ?locale=de a language, ?only the panel alone, ?section the Work Status section alone, ?zoom=1.6 larger.
+// ?light the light theme, ?width=300 another width, ?open=memory,disks the open
+// tiles (?open= for none), ?locale=de a language, ?only no buttons, ?zoom=1.6 larger.
 //
-// A minimal stand-in for the host: it loads the built frames in sandboxed
-// iframes, answers the SDK handshake with a theme and locale, and passes
+// A minimal stand-in for the host: it loads the built frame in a sandboxed
+// iframe, answers the SDK handshake with a theme and locale, and passes
 // `/stats` to a real service started from dist/. Run `bun run build` first.
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -36,15 +36,13 @@ const page = `<!doctype html>
   .box{border:1px solid #8884;border-radius:12px;overflow:hidden}
   .box h3{margin:0;padding:8px 12px;font-size:12px;border-bottom:1px solid #8884}
   iframe{display:block;border:0;background:transparent}
-  #panel{width:360px;height:720px} #status{width:250px;height:420px;margin:8px 12px}
+  #status{width:250px;height:270px;margin:8px 12px}
   .controls{width:100%;display:flex;gap:8px} button{font:inherit}
 </style></head>
 <body class="dark">
   <div class="controls" id="controls">
     <button id="theme">Toggle theme</button>
-    <span id="badge"></span>
   </div>
-  <div class="box"><h3>Resource Monitor</h3><iframe id="panel" sandbox="allow-scripts" src="/panel.html"></iframe></div>
   <div class="box" id="work"><h3>System</h3><iframe id="status" sandbox="allow-scripts" src="/dist/status/index.html"></iframe></div>
 <script>
 const query = new URLSearchParams(location.search);
@@ -64,32 +62,33 @@ let mode = query.has('light') ? 'light' : 'dark';
 let locale = query.get('locale') ?? 'en';
 document.body.className = mode;
 document.body.style.zoom = query.get('zoom') ?? '1';
-document.getElementById('panel').style.width = (query.get('width') ?? 360) + 'px';
 document.getElementById('status').style.width = (query.get('width') ?? 250) + 'px';
-const alone = query.has('only') || query.has('section');
-if (alone) { document.getElementById('controls').remove(); (query.has('only') ? document.getElementById('work') : document.getElementById('panel').parentElement).remove(); }
-const frames = [['panel', document.getElementById('panel')], ['status', document.getElementById('status')]].filter(([, frame]) => frame);
+if (query.has('only')) document.getElementById('controls').remove();
+const frame = document.getElementById('status');
 const envelope = { channel: 'openchamber.sdk', v: 1 };
-const ready = (surface) => ({ ...envelope, type: 'ready', payload: {
-  theme: { mode, tokens: themes[mode] }, locale, directory: null, session: null, surface,
+const ready = () => ({ ...envelope, type: 'ready', payload: {
+  theme: { mode, tokens: themes[mode] }, locale, directory: null, session: null, surface: 'status',
   connection: { connected: false, account: null }, settings: {}, item: null } });
-const pushReady = () => { for (const [surface, frame] of frames) frame.contentWindow.postMessage(ready(surface), '*'); };
-if (!alone) document.getElementById('theme').onclick = () => { mode = mode === 'dark' ? 'light' : 'dark'; document.body.className = mode; pushReady(); };
+const pushReady = () => frame.contentWindow.postMessage(ready(), '*');
+if (!query.has('only')) document.getElementById('theme').onclick = () => { mode = mode === 'dark' ? 'light' : 'dark'; document.body.className = mode; pushReady(); };
 addEventListener('message', async (event) => {
-  const entry = frames.find(([, frame]) => frame.contentWindow === event.source);
   const message = event.data;
-  if (!entry || !message || message.channel !== 'openchamber.sdk') return;
-  const [surface, frame] = entry;
+  if (frame.contentWindow !== event.source || !message || message.channel !== 'openchamber.sdk') return;
   const reply = (body) => frame.contentWindow.postMessage({ ...envelope, type: 'result', id: message.id, ...body }, '*');
-  if (message.type === 'hello') { frame.contentWindow.postMessage(ready(surface), '*'); return; }
+  if (message.type === 'hello') { pushReady(); return; }
   if (!message.id) return;
   if (message.type === 'service-request') {
     const response = await fetch((query.has('demo') ? '/demo' : '/service') + message.payload.path + '?' + new URLSearchParams(message.payload.query ?? {}));
     reply({ ok: true, payload: { status: response.status, body: await response.text() } });
     return;
   }
-  if (message.type === 'resize' && surface === 'status') frame.style.height = Math.min(480, Math.max(24, message.payload.height)) + 'px';
-  if (message.type === 'badge' && !alone) document.getElementById('badge').textContent = message.payload.count ? 'Badge: ' + message.payload.count : '';
+  if (message.type === 'storage') {
+    const { op } = message.payload;
+    const wanted = query.get('open');
+    reply({ ok: true, payload: { storage: true, op, ...(op !== 'get' ? {} : wanted === null ? { found: false } : { found: true, value: wanted.split(',') }) } });
+    return;
+  }
+  if (message.type === 'resize') frame.style.height = Math.min(480, Math.max(24, message.payload.height)) + 'px';
   reply({ ok: true });
 });
 </script></body></html>`;
@@ -106,15 +105,6 @@ Bun.serve({
       });
     }
     if (pathname.startsWith('/demo/')) return Response.json(demoStats(Date.now()));
-    if (pathname === '/panel.html') {
-      // Presses the wanted tile once the first values are there.
-      const tile = new URL(request.headers.get('referer') ?? request.url).searchParams.get('tile');
-      const index = ['cpu', 'memory', 'gpu', 'disks'].indexOf(tile ?? '');
-      const html = await Bun.file(resolve(root, 'dist/panel/index.html')).text();
-      return new Response(html.replace('src="main.js"', 'src="/dist/panel/main.js"').replace('</body>', index < 0 ? '</body>'
-        : `<script>const wait=setInterval(()=>{const tile=document.querySelectorAll('.tile')[${index}];if(tile){clearInterval(wait);tile.click()}},50)</script></body>`),
-      { headers: { 'content-type': 'text/html' } });
-    }
     if (pathname.startsWith('/dist/')) {
       const file = Bun.file(resolve(root, `.${pathname}`));
       if (await file.exists()) return new Response(file);

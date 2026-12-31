@@ -32,6 +32,19 @@ export const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className
   return node;
 };
 
+/** The arrow at the end of a row that opens; the style turns it. */
+export const chevron = (): SVGSVGElement => {
+  const SVG = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 12 12');
+  svg.setAttribute('class', 'chevron');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(SVG, 'path');
+  path.setAttribute('d', 'M4 2l4 4-4 4');
+  svg.append(path);
+  return svg;
+};
+
 export const toneFor = (level: WarningLevel | null): Tone => {
   if (level === 'critical') return 'error';
   if (level === 'warn') return 'warning';

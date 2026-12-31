@@ -1,32 +1,32 @@
-import { HISTORY_LENGTH } from '../shared/stats.ts';
-
 const SVG = 'http://www.w3.org/2000/svg';
-const WIDTH = HISTORY_LENGTH - 1;
 const HEIGHT = 100;
 
 /**
  * Line and soft area for 0..`top` points, oldest left. Gaps (`null`) split the
- * line rather than drawing it at 0. Right-aligned, so a short history grows
- * in from the right like a live chart.
+ * line rather than drawing it at 0. The points always span the full width, so
+ * a chart that has just started is not mostly empty.
  */
 export const sparkline = (points: (number | null)[], label: string, top = 100): SVGSVGElement => {
   const svg = document.createElementNS(SVG, 'svg');
-  svg.setAttribute('viewBox', `0 0 ${WIDTH} ${HEIGHT}`);
+  // One reading is a flat line, not nothing.
+  const known = points.slice(Math.max(0, points.findIndex((point) => point !== null)));
+  const drawn = known.length === 1 ? [...known, ...known] : known;
+  const width = Math.max(1, drawn.length - 1);
+  svg.setAttribute('viewBox', `0 0 ${width} ${HEIGHT}`);
   svg.setAttribute('preserveAspectRatio', 'none');
   svg.setAttribute('class', 'spark');
   svg.setAttribute('role', 'img');
   svg.setAttribute('aria-label', label);
-  const offset = HISTORY_LENGTH - points.length;
   const segments: string[][] = [];
   let segment: string[] = [];
-  points.forEach((point, index) => {
+  drawn.forEach((point, index) => {
     if (point === null) {
       if (segment.length) segments.push(segment);
       segment = [];
       return;
     }
     const y = HEIGHT - (Math.min(top, Math.max(0, point)) / top) * HEIGHT;
-    segment.push(`${offset + index},${y.toFixed(1)}`);
+    segment.push(`${index},${y.toFixed(1)}`);
   });
   if (segment.length) segments.push(segment);
   for (const coords of segments) {

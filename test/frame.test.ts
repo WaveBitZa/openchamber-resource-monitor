@@ -4,7 +4,7 @@ import { diskName, formatBytes, formatDegrees, formatPercent, formatSpeed } from
 import { createPoller, TIMEOUTS_BEFORE_FAILED, type PollState } from '../src/frame/poller.ts';
 import { isStats, readStats } from '../src/frame/read-stats.ts';
 import { format, LOCALES, messagesFor, resolveLocale } from '../src/i18n/messages.ts';
-import type { Stats } from '../src/shared/stats.ts';
+import { levelForPercent, type Stats } from '../src/shared/stats.ts';
 
 const stats = (sampledAt: number): Stats => ({
   sampledAt,
@@ -189,5 +189,11 @@ describe('disk names', () => {
     expect(diskName({ mount: '/', label: null }, t)).toBe('System (/)');
     expect(diskName({ mount: 'C:', label: 'Windows' }, t)).toBe('Windows (C:)');
     expect(diskName({ mount: '/data', label: null }, t)).toBe('/data');
+  });
+});
+
+describe('colours', () => {
+  test('follow the rounded number on screen', () => {
+    expect([89.4, 89.5, 94.4, 94.8, 100].map(levelForPercent)).toEqual([null, 'warn', 'warn', 'critical', 'critical']);
   });
 });

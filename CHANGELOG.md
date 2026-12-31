@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.0
+
+- New look: four full-width tiles that open inside themselves. Several can be open, and OpenChamber remembers which.
+- Every tile has a bar that shows how full or busy it is, yellow as a warning and red when it is almost full. Disks and GPU memory have the colours too.
+- Everything is in the Work Status section now. The panel in the sidebar is gone, and its icon and badge with it.
+- Charts fill the whole width from the first readings.
+- The section works again in OpenChamber 2.0.1 to 2.7. The height that 2.1.0 asked for was more than those versions allow.
+
 ## 2.1.0
 
 - The Work Status section shows everything the rail panel does: the four tiles, and the details of the one you click. Click the open tile again to close its details. The section remembers what was open.

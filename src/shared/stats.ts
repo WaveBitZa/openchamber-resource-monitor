@@ -1,4 +1,4 @@
-// The `/stats` contract between the service and both frames.
+// The `/stats` contract between the service and the frame.
 // A missing value is `null`, never 0: 0 % is a measurement, `null` is "unknown".
 
 export type UnavailableReason =
@@ -76,7 +76,7 @@ export type Program = {
 
 export type ProgramStats = { status: 'ok'; byCpu: Program[]; byMemory: Program[] };
 
-/** Disks do not warn: how full they are is always in sight, and it rarely changes. */
+/** Disks are not here: the frame colours each one by how full it is. */
 export type WarningKind = 'memory' | 'cpu' | 'gpu';
 export type WarningLevel = 'warn' | 'critical';
 export type Warning = { kind: WarningKind; level: WarningLevel };
@@ -114,10 +114,10 @@ export const FAILURES_BEFORE_UNAVAILABLE = 3;
 export const WARN_PERCENT = 90;
 export const CRITICAL_PERCENT = 95;
 
-/** Fill level of memory or a disk as a warning level. */
+/** Fill level of memory or a disk as a warning level. Rounded like the number shown, so 95 % is always red. */
 export const levelForPercent = (percent: number): WarningLevel | null => {
-  if (percent >= CRITICAL_PERCENT) return 'critical';
-  if (percent >= WARN_PERCENT) return 'warn';
+  if (Math.round(percent) >= CRITICAL_PERCENT) return 'critical';
+  if (Math.round(percent) >= WARN_PERCENT) return 'warn';
   return null;
 };
 
@@ -140,13 +140,9 @@ export const busiestGpu = (gpus: GpuStats | Unavailable): number | null => {
 export const memoryPercent = (memory: MemoryStats | Unavailable): number | null =>
   memory.status === 'ok' && memory.total > 0 ? (memory.used / memory.total) * 100 : null;
 
-/** Stable identity of a warning set; the badge only changes when this does. */
-export const warningKey = (warnings: Warning[]): string =>
-  warnings.map((warning) => `${warning.kind}:${warning.level}`).sort().join('|');
-
 export const diskPercent = (disk: Disk): number => (disk.total > 0 ? (disk.used / disk.total) * 100 : 0);
 
-/** The fullest disk, which the compact status section shows. */
+/** The fullest disk, which the disks tile shows. */
 export const fullestDisk = (disks: DiskStats | Unavailable): Disk | null => {
   if (disks.status !== 'ok') return null;
   let fullest: Disk | null = null;

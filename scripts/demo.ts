@@ -21,8 +21,8 @@ export const demoStats = (now: number): Stats => ({
     status: 'ok', sampledAt: now,
     items: [
       { mount: 'C:', label: 'Windows', used: 612 * GIB, total: 931 * GIB },
-      { mount: 'D:', label: 'Projects', used: 1690 * GIB, total: 1863 * GIB },
-      { mount: 'E:', label: 'Archive', used: 2210 * GIB, total: 3726 * GIB },
+      { mount: 'D:', label: 'Projects', used: 1705 * GIB, total: 1863 * GIB },
+      { mount: 'E:', label: 'Archive', used: 3561 * GIB, total: 3726 * GIB },
     ],
   },
   diskSpeeds: { 'C:': { read: 38.4 * 1024 ** 2, write: 12.7 * 1024 ** 2 }, 'D:': { read: 4.1 * 1024 ** 2, write: 0.6 * 1024 ** 2 }, 'E:': { read: 0, write: 0 } },
