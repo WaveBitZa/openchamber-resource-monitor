@@ -3,6 +3,7 @@
 ## 2.3.0
 
 - New setting: how often everything updates, from 50 ms to 10 seconds. It is in Settings → Extensions → Resource Monitor (OpenChamber 2.11.1 or newer).
+- Yellow from 80 % and red from 90 %, for CPU, memory, GPU and disks alike, and at once. CPU and GPU used to wait a full minute and never turned red.
 - All tiles can be open at the same time again. What does not fit in the 480 px OpenChamber gives a section scrolls with the mouse wheel, without a scrollbar.
 
 ## 2.2.3

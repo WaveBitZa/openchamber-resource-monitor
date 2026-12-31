@@ -16,7 +16,6 @@ const stats = (sampledAt: number): Stats => ({
   diskSpeeds: {},
   programs: null,
   history: { cpu: [5], memory: [50], gpu: [null], disk: [null] },
-  warnings: [],
 });
 
 class HostError extends Error {
@@ -213,6 +212,6 @@ describe('disk names', () => {
 
 describe('colours', () => {
   test('follow the rounded number on screen', () => {
-    expect([89.4, 89.5, 94.4, 94.8, 100].map(levelForPercent)).toEqual([null, 'warn', 'warn', 'critical', 'critical']);
+    expect([79.4, 79.5, 89.4, 89.5, 100].map(levelForPercent)).toEqual([null, 'warn', 'warn', 'critical', 'critical']);
   });
 });

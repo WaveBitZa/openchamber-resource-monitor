@@ -21,7 +21,7 @@ export const demoStats = (now: number): Stats => ({
     status: 'ok', sampledAt: now,
     items: [
       { mount: 'C:', label: 'Windows', used: 612 * GIB, total: 931 * GIB },
-      { mount: 'D:', label: 'Projects', used: 1705 * GIB, total: 1863 * GIB },
+      { mount: 'D:', label: 'Projects', used: 1565 * GIB, total: 1863 * GIB },
       { mount: 'E:', label: 'Archive', used: 3561 * GIB, total: 3726 * GIB },
     ],
   },
@@ -49,5 +49,4 @@ export const demoStats = (now: number): Stats => ({
     gpu: [...wave(59, 14, 13, 4), 23],
     disk: wave(60, 34, 26, 3).map((value) => value * 1024 ** 2),
   },
-  warnings: [],
 });

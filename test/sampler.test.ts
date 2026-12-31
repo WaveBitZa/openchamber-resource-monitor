@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
 import { createSampler, settle, type SamplerDeps } from '../src/service/sampler.ts';
-import { evaluateWarnings, highSince, SUSTAINED_MS } from '../src/service/warnings.ts';
 import {
   DETAILS_STOP_MS,
   historyShape,
@@ -264,34 +263,5 @@ describe('sampler', () => {
     settle(source, unavailable('no-device'), 5);
     expect(source.value).toEqual(unavailable('no-device'));
     expect(source.retryAt).toBe(5 + RETRY_UNAVAILABLE_MS);
-  });
-});
-
-describe('warnings', () => {
-  test('CPU needs a full minute at or above 90 %', () => {
-    const start = highSince(null, 95, 1_000);
-    expect(start).toBe(1_000);
-    expect(highSince(start, 90, 5_000)).toBe(1_000);
-    expect(highSince(start, 89, 5_000)).toBeNull();
-    expect(highSince(start, null, 5_000)).toBeNull();
-    const after = (ms: number) => evaluateWarnings({ cpu: cpuOk(95), memory: memoryOk(1), cpuHighSince: 1_000, gpuHighSince: null, now: 1_000 + ms });
-    expect(after(SUSTAINED_MS - 1)).toEqual([]);
-    expect(after(SUSTAINED_MS)).toEqual([{ kind: 'cpu', level: 'warn' }]);
-  });
-
-  test('memory warns at 90 %, critical at 95 %', () => {
-    const warnings = evaluateWarnings({
-      cpu: cpuOk(100),
-      memory: memoryOk(91),
-      cpuHighSince: 0,
-      gpuHighSince: 1,
-      now: SUSTAINED_MS,
-    });
-    expect(warnings).toEqual([
-      { kind: 'cpu', level: 'warn' },
-      { kind: 'memory', level: 'warn' },
-    ]);
-    expect(evaluateWarnings({ cpu: cpuOk(1), memory: memoryOk(96), cpuHighSince: null, gpuHighSince: null, now: 0 }))
-      .toEqual([{ kind: 'memory', level: 'critical' }]);
   });
 });

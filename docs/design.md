@@ -8,7 +8,7 @@ An OpenChamber extension for all users that shows the load of the machine OpenCh
 
 ## Approach
 
-The service measures and computes; the frame only draws. One service per OpenChamber instance samples at the chosen pace (2 s by default) while the frame asks, keeps the points of the charts and evaluates the warning rules. The frame fetches a finished snapshot from `GET /stats`, so every open window shows the same and the history survives folding the section. Rejected: the frame computing deltas themselves (duplicate logic, diverging views); a native helper binary (cross-compilation, unsigned binaries, no clear gain).
+The service measures and computes; the frame only draws. One service per OpenChamber instance samples at the chosen pace (2 s by default) while the frame asks, keeps the points of the charts. The frame fetches a finished snapshot from `GET /stats`, so every open window shows the same and the history survives folding the section. Rejected: the frame computing deltas themselves (duplicate logic, diverging views); a native helper binary (cross-compilation, unsigned binaries, no clear gain).
 
 ## Contract
 
@@ -37,9 +37,9 @@ See the README table. Decisions worth knowing:
 
 Four full-width tiles, each with the number, a bar, a chart and its details inside. A rail panel existed until 2.1; it was removed because it repeated the section. Without it there is no rail icon and no badge.
 
-## Warnings
+## Colours
 
-Memory, disks and GPU memory: yellow at 90 %, red at 95 %. CPU and GPU: yellow after 60 s at or above 90 %, because a short peak is normal. Swap has no colour: macOS grows it as needed, so it is nearly always almost full.
+CPU, memory, GPU and disks: yellow at 80 %, red at 90 %, at once. The frame decides from the number it shows. Swap has no colour: macOS grows it as needed, so it is nearly always almost full.
 
 ## Out of scope
 

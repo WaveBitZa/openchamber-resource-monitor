@@ -26,7 +26,6 @@ import {
   type Program,
   type Stats,
   type Unavailable,
-  type WarningLevel,
 } from '../shared/stats.ts';
 
 // OpenChamber gives a section no more than 480 px. The sizes below are set so that
@@ -100,20 +99,16 @@ type TileFace = {
   side: string[];
   /** How full or busy, for the bar; `null` hides it. */
   percent: number | null;
-  level: WarningLevel | null;
-  /** The tooltip: what a warning means, or the disk behind the number. */
-  hint: string;
+  /** The tooltip: the disk behind the number, or why there is none. */
+  hint?: string;
   history: (number | null)[];
   top?: number;
 };
 
 const NO_VALUE = '–';
 
-const levelOf = (stats: Stats, kind: 'cpu' | 'memory' | 'gpu'): WarningLevel | null =>
-  stats.warnings.find((warning) => warning.kind === kind)?.level ?? null;
-
 const missingFace = (title: string, source: Unavailable, t: Messages): TileFace =>
-  ({ title, value: NO_VALUE, side: [describeUnavailable(source, t)], percent: null, level: null, hint: describeUnavailable(source, t), history: [] });
+  ({ title, value: NO_VALUE, side: [describeUnavailable(source, t)], percent: null, hint: describeUnavailable(source, t), history: [] });
 
 /** The busiest card speaks for all of them. */
 const leadingGpu = (devices: GpuDevice[]): GpuDevice | undefined =>
@@ -128,8 +123,6 @@ const faceOf = (id: TileId, stats: Stats, t: Messages, locale: string): TileFace
       value: formatPercent(cpu.total, locale),
       side: cpu.temperature === null ? [] : [formatDegrees(cpu.temperature, locale)],
       percent: cpu.total,
-      level: levelOf(stats, 'cpu'),
-      hint: levelOf(stats, 'cpu') ? t.warnCpu : '',
       history: history.cpu,
     };
   }
@@ -140,8 +133,6 @@ const faceOf = (id: TileId, stats: Stats, t: Messages, locale: string): TileFace
       value: formatPercent(memoryPercent(memory) ?? 0, locale),
       side: [format(t.freeSpace, { n: formatBytes(memory.total - memory.used, locale) }), ''],
       percent: memoryPercent(memory),
-      level: levelOf(stats, 'memory'),
-      hint: levelOf(stats, 'memory') ? t.warnMemory : '',
       history: history.memory,
     };
   }
@@ -154,14 +145,12 @@ const faceOf = (id: TileId, stats: Stats, t: Messages, locale: string): TileFace
       value: busiest === null ? NO_VALUE : formatPercent(busiest, locale),
       side: temperature === null ? [] : [formatDegrees(temperature, locale)],
       percent: busiest,
-      level: levelOf(stats, 'gpu'),
-      hint: levelOf(stats, 'gpu') ? t.warnGpu : '',
       history: history.gpu,
     };
   }
   if (disks.status !== 'ok') return missingFace(t.disks, disks, t);
   const disk = fullestDisk(disks);
-  if (!disk) return { title: t.disks, value: NO_VALUE, side: [t.noDisks], percent: null, level: null, hint: '', history: [] };
+  if (!disk) return { title: t.disks, value: NO_VALUE, side: [t.noDisks], percent: null, history: [] };
   const percent = diskPercent(disk);
   const where = disk.mount === '/' ? t.systemDisk : disk.label && !/^[A-Z]:$/i.test(disk.mount) ? disk.label : disk.mount;
   const free = (short: boolean) => format(t.freeSpace, { n: formatBytes(disk.total - disk.used, locale, short) });
@@ -170,7 +159,6 @@ const faceOf = (id: TileId, stats: Stats, t: Messages, locale: string): TileFace
     value: formatPercent(percent, locale),
     side: [...[free(false), free(true)].map((text) => `${where.replace(/:$/, '')}: ${text}`), free(true), ''],
     percent,
-    level: levelForPercent(percent),
     hint: `${diskName(disk, t)}: ${format(t.usedOfTotal, { used: formatPercent(percent, locale), total: formatBytes(disk.total, locale) })}`,
     history: history.disk,
     // No fixed limit exists for a disk's speed; the busiest moment shown fills the height.
@@ -251,7 +239,7 @@ const memoryPane = (stats: Stats, t: Messages, locale: string): HTMLElement[] =>
     format(t.usedOfTotal, { used: formatBytes(used, locale), total: formatBytes(total, locale) });
   const meters = element('div', 'device');
   createMeter(meters).update({
-    label: t.memory, percent: memoryPercent(memory), value: amounts(memory.used, memory.total), level: levelOf(stats, 'memory'),
+    label: t.memory, percent: memoryPercent(memory), value: amounts(memory.used, memory.total), level: levelForPercent(memoryPercent(memory) ?? 0),
   });
   if (memory.swapTotal !== null && memory.swapUsed !== null) {
     createMeter(meters).update({
@@ -382,10 +370,11 @@ export const createTiles = (onToggle: (open: TileId[]) => void): TilesView => {
       const isOpen = open.has(id);
       tile.node.classList.toggle('open', isOpen);
       tile.button.setAttribute('aria-expanded', String(isOpen));
-      tile.button.title = face.hint;
+      tile.button.title = face.hint ?? '';
+      const level = face.percent === null ? null : levelForPercent(face.percent);
       tile.title.textContent = face.title;
       tile.value.textContent = face.value;
-      tile.value.className = `value${face.level ? ` ${face.level}` : ''}`;
+      tile.value.className = `value${level ? ` ${level}` : ''}`;
       // After the number, which decides how much room is left.
       tile.side.textContent = face.side[0] ?? '';
       for (const text of face.side.slice(1)) {
@@ -393,7 +382,7 @@ export const createTiles = (onToggle: (open: TileId[]) => void): TilesView => {
         tile.side.textContent = text;
       }
       tile.fill.style.visibility = face.percent === null ? 'hidden' : '';
-      tile.bar.update({ value: face.percent ?? 0, tone: toneFor(face.level), label: undefined });
+      tile.bar.update({ value: face.percent ?? 0, tone: toneFor(level), label: undefined });
       tile.graph.replaceChildren(...(face.history.some((point) => point !== null)
         ? [sparkline(face.history, `${face.title} - ${t.history}`, face.top)]
         : []));

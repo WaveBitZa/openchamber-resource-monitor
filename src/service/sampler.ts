@@ -24,7 +24,6 @@ import {
 import type { CpuMemCollector } from './collectors/cpu-mem.ts';
 import type { DetailsCollector } from './collectors/details.ts';
 import type { GpuCollector } from './collectors/gpu.ts';
-import { evaluateWarnings, highSince } from './warnings.ts';
 
 /** Delay between the CPU baseline and the first reading, so the first answer has real numbers. */
 export const PRIME_MS = 500;
@@ -116,8 +115,6 @@ export const createSampler = (deps: SamplerDeps): Sampler => {
   let gpuHistory: (number | null)[] = [];
   let diskHistory: (number | null)[] = [];
   let pointDueAt = 0;
-  let cpuHighSince: number | null = null;
-  let gpuHighSince: number | null = null;
   let detailsUntil = 0;
   let programs = freshSource<ProgramStats>();
   let programsRead = false;
@@ -147,8 +144,6 @@ export const createSampler = (deps: SamplerDeps): Sampler => {
     gpuHistory = [];
     diskHistory = [];
     pointDueAt = 0;
-    cpuHighSince = null;
-    gpuHighSince = null;
     detailsUntil = 0;
     clearDetails();
     snapshot = null;
@@ -216,8 +211,6 @@ export const createSampler = (deps: SamplerDeps): Sampler => {
 
     const cpuNow = cpu.value.status === 'ok' ? cpu.value.total : null;
     const gpuNow = busiestGpu(gpu.value);
-    cpuHighSince = highSince(cpuHighSince, cpuNow, settledAt);
-    gpuHighSince = highSince(gpuHighSince, gpuNow, settledAt);
     if (settledAt >= pointDueAt) {
       const { every, length } = historyShape(interval);
       // On the beat, so that a timer that comes a little late doesn't thin the chart out.
@@ -240,13 +233,6 @@ export const createSampler = (deps: SamplerDeps): Sampler => {
       diskSpeeds: Object.fromEntries(speeds),
       programs: programsRead ? programs.value : null,
       history: { cpu: cpuHistory, memory: memoryHistory, gpu: gpuHistory, disk: diskHistory },
-      warnings: evaluateWarnings({
-        cpu: cpu.value,
-        memory: memory.value,
-        cpuHighSince,
-        gpuHighSince,
-        now: settledAt,
-      }),
     };
   };
 

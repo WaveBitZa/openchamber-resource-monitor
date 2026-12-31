@@ -28,15 +28,6 @@ var PROGRAMS_SHOWN = 5;
 var DETAILS_STOP_MS = 6000;
 var RETRY_UNAVAILABLE_MS = 60000;
 var FAILURES_BEFORE_UNAVAILABLE = 3;
-var WARN_PERCENT = 90;
-var CRITICAL_PERCENT = 95;
-var levelForPercent = (percent) => {
-  if (Math.round(percent) >= CRITICAL_PERCENT)
-    return "critical";
-  if (Math.round(percent) >= WARN_PERCENT)
-    return "warn";
-  return null;
-};
 var unavailable = (reason, tool = null) => ({
   status: "unavailable",
   reason,
@@ -1281,26 +1272,6 @@ var detectContainer = async (platform) => {
   });
 };
 
-// src/service/warnings.ts
-var SUSTAINED_MS = 60000;
-var highSince = (since, value, now) => value !== null && value >= WARN_PERCENT ? since ?? now : null;
-var sustained = (since, now) => since !== null && now - since >= SUSTAINED_MS;
-var evaluateWarnings = (input) => {
-  const warnings = [];
-  if (input.cpu.status === "ok" && sustained(input.cpuHighSince, input.now)) {
-    warnings.push({ kind: "cpu", level: "warn" });
-  }
-  if (input.memory.status === "ok" && input.memory.total > 0) {
-    const level = levelForPercent(input.memory.used / input.memory.total * 100);
-    if (level)
-      warnings.push({ kind: "memory", level });
-  }
-  if (sustained(input.gpuHighSince, input.now)) {
-    warnings.push({ kind: "gpu", level: "warn" });
-  }
-  return warnings;
-};
-
 // src/service/sampler.ts
 var PRIME_MS = 500;
 var SHORTEST_PAUSE_MS = 10;
@@ -1350,8 +1321,6 @@ var createSampler = (deps) => {
   let gpuHistory = [];
   let diskHistory = [];
   let pointDueAt = 0;
-  let cpuHighSince = null;
-  let gpuHighSince = null;
   let detailsUntil = 0;
   let programs = freshSource();
   let programsRead = false;
@@ -1379,8 +1348,6 @@ var createSampler = (deps) => {
     gpuHistory = [];
     diskHistory = [];
     pointDueAt = 0;
-    cpuHighSince = null;
-    gpuHighSince = null;
     detailsUntil = 0;
     clearDetails();
     snapshot = null;
@@ -1452,8 +1419,6 @@ var createSampler = (deps) => {
     }
     const cpuNow = cpu.value.status === "ok" ? cpu.value.total : null;
     const gpuNow = busiestGpu(gpu.value);
-    cpuHighSince = highSince(cpuHighSince, cpuNow, settledAt);
-    gpuHighSince = highSince(gpuHighSince, gpuNow, settledAt);
     if (settledAt >= pointDueAt) {
       const { every, length } = historyShape(interval);
       pointDueAt = Math.max(pointDueAt + every, settledAt + every / 2);
@@ -1472,14 +1437,7 @@ var createSampler = (deps) => {
       disks: disks.value,
       diskSpeeds: Object.fromEntries(speeds),
       programs: programsRead ? programs.value : null,
-      history: { cpu: cpuHistory, memory: memoryHistory, gpu: gpuHistory, disk: diskHistory },
-      warnings: evaluateWarnings({
-        cpu: cpu.value,
-        memory: memory.value,
-        cpuHighSince,
-        gpuHighSince,
-        now: settledAt
-      })
+      history: { cpu: cpuHistory, memory: memoryHistory, gpu: gpuHistory, disk: diskHistory }
     };
   };
   const loop = (current, beatAt = deps.now() + interval) => {

@@ -34,9 +34,6 @@ export type Messages = {
   pausedBody: string;
   failedBody: string;
   retry: string;
-  warnCpu: string;
-  warnGpu: string;
-  warnMemory: string;
 };
 
 const en: Messages = {
@@ -73,9 +70,6 @@ const en: Messages = {
   pausedBody: 'Resume Resource Monitor in Settings → Extensions.',
   failedBody: 'The local service did not answer.',
   retry: 'Try again',
-  warnCpu: 'CPU under sustained load',
-  warnGpu: 'GPU under sustained load',
-  warnMemory: 'Memory almost full',
 };
 
 const de: Messages = {
@@ -112,9 +106,6 @@ const de: Messages = {
   pausedBody: 'Setze Resource Monitor unter Einstellungen → Erweiterungen fort.',
   failedBody: 'Der lokale Dienst hat nicht geantwortet.',
   retry: 'Erneut versuchen',
-  warnCpu: 'CPU dauerhaft ausgelastet',
-  warnGpu: 'GPU dauerhaft ausgelastet',
-  warnMemory: 'Arbeitsspeicher fast voll',
 };
 
 const es: Messages = {
@@ -151,9 +142,6 @@ const es: Messages = {
   pausedBody: 'Reanuda Resource Monitor en Ajustes → Extensiones.',
   failedBody: 'El servicio local no respondió.',
   retry: 'Reintentar',
-  warnCpu: 'CPU con carga sostenida',
-  warnGpu: 'GPU con carga sostenida',
-  warnMemory: 'Memoria casi llena',
 };
 
 const fr: Messages = {
@@ -190,9 +178,6 @@ const fr: Messages = {
   pausedBody: 'Réactivez Resource Monitor dans Réglages → Extensions.',
   failedBody: 'Le service local n’a pas répondu.',
   retry: 'Réessayer',
-  warnCpu: 'CPU sous charge prolongée',
-  warnGpu: 'GPU sous charge prolongée',
-  warnMemory: 'Mémoire presque pleine',
 };
 
 const ja: Messages = {
@@ -229,9 +214,6 @@ const ja: Messages = {
   pausedBody: '設定 → 拡張機能 で Resource Monitor を再開してください。',
   failedBody: 'ローカルサービスが応答しませんでした。',
   retry: '再試行',
-  warnCpu: 'CPU が高負荷の状態が続いています',
-  warnGpu: 'GPU が高負荷の状態が続いています',
-  warnMemory: 'メモリがほぼいっぱいです',
 };
 
 const ko: Messages = {
@@ -268,9 +250,6 @@ const ko: Messages = {
   pausedBody: '설정 → 확장 프로그램에서 Resource Monitor를 다시 시작하세요.',
   failedBody: '로컬 서비스가 응답하지 않았습니다.',
   retry: '다시 시도',
-  warnCpu: 'CPU 부하가 계속 높음',
-  warnGpu: 'GPU 부하가 계속 높음',
-  warnMemory: '메모리가 거의 가득 참',
 };
 
 const nl: Messages = {
@@ -307,9 +286,6 @@ const nl: Messages = {
   pausedBody: 'Hervat Resource Monitor via Instellingen → Extensies.',
   failedBody: 'De lokale service gaf geen antwoord.',
   retry: 'Opnieuw proberen',
-  warnCpu: 'CPU langdurig zwaar belast',
-  warnGpu: 'GPU langdurig zwaar belast',
-  warnMemory: 'Geheugen bijna vol',
 };
 
 const pl: Messages = {
@@ -346,9 +322,6 @@ const pl: Messages = {
   pausedBody: 'Wznów Resource Monitor w Ustawienia → Rozszerzenia.',
   failedBody: 'Lokalna usługa nie odpowiedziała.',
   retry: 'Spróbuj ponownie',
-  warnCpu: 'Długotrwałe wysokie obciążenie CPU',
-  warnGpu: 'Długotrwałe wysokie obciążenie GPU',
-  warnMemory: 'Pamięć prawie pełna',
 };
 
 const ptBR: Messages = {
@@ -385,9 +358,6 @@ const ptBR: Messages = {
   pausedBody: 'Retome o Resource Monitor em Configurações → Extensões.',
   failedBody: 'O serviço local não respondeu.',
   retry: 'Tentar novamente',
-  warnCpu: 'CPU sob carga contínua',
-  warnGpu: 'GPU sob carga contínua',
-  warnMemory: 'Memória quase cheia',
 };
 
 const tr: Messages = {
@@ -424,9 +394,6 @@ const tr: Messages = {
   pausedBody: 'Ayarlar → Uzantılar bölümünden Resource Monitor’ü sürdürün.',
   failedBody: 'Yerel hizmet yanıt vermedi.',
   retry: 'Tekrar dene',
-  warnCpu: 'CPU sürekli yük altında',
-  warnGpu: 'GPU sürekli yük altında',
-  warnMemory: 'Bellek neredeyse dolu',
 };
 
 const uk: Messages = {
@@ -463,9 +430,6 @@ const uk: Messages = {
   pausedBody: 'Відновіть Resource Monitor у Налаштування → Розширення.',
   failedBody: 'Локальна служба не відповіла.',
   retry: 'Спробувати ще раз',
-  warnCpu: 'Тривале високе навантаження CPU',
-  warnGpu: 'Тривале високе навантаження GPU',
-  warnMemory: 'Пам’ять майже заповнена',
 };
 
 const zhCN: Messages = {
@@ -502,9 +466,6 @@ const zhCN: Messages = {
   pausedBody: '请在 设置 → 扩展 中恢复 Resource Monitor。',
   failedBody: '本地服务没有响应。',
   retry: '重试',
-  warnCpu: 'CPU 持续高负载',
-  warnGpu: 'GPU 持续高负载',
-  warnMemory: '内存即将用尽',
 };
 
 const zhTW: Messages = {
@@ -541,9 +502,6 @@ const zhTW: Messages = {
   pausedBody: '請在 設定 → 擴充功能 中繼續 Resource Monitor。',
   failedBody: '本機服務沒有回應。',
   retry: '重試',
-  warnCpu: 'CPU 持續高負載',
-  warnGpu: 'GPU 持續高負載',
-  warnMemory: '記憶體快滿了',
 };
 
 export const LOCALES = {

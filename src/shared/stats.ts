@@ -76,10 +76,7 @@ export type Program = {
 
 export type ProgramStats = { status: 'ok'; byCpu: Program[]; byMemory: Program[] };
 
-/** Disks are not here: the frame colours each one by how full it is. */
-export type WarningKind = 'memory' | 'cpu' | 'gpu';
 export type WarningLevel = 'warn' | 'critical';
-export type Warning = { kind: WarningKind; level: WarningLevel };
 
 export type Platform = 'darwin' | 'linux' | 'win32' | 'other';
 
@@ -96,7 +93,6 @@ export type Stats = {
   programs: ProgramStats | Unavailable | null;
   /** Oldest first, spaced and capped as `historyShape` says. */
   history: { cpu: (number | null)[]; memory: (number | null)[]; gpu: (number | null)[]; disk: (number | null)[] };
-  warnings: Warning[];
 };
 
 /** How often everything is measured, unless the user chose otherwise in Settings. */
@@ -137,10 +133,11 @@ export const DETAILS_STOP_MS = 6_000;
 export const RETRY_UNAVAILABLE_MS = 60_000;
 export const FAILURES_BEFORE_UNAVAILABLE = 3;
 
-export const WARN_PERCENT = 90;
-export const CRITICAL_PERCENT = 95;
+/** Yellow and red, for everything that has a percentage: CPU, memory, GPU and disks. */
+export const WARN_PERCENT = 80;
+export const CRITICAL_PERCENT = 90;
 
-/** Fill level of memory or a disk as a warning level. Rounded like the number shown, so 95 % is always red. */
+/** How full or busy something is, as a colour. Rounded like the number shown, so 90 % is always red. */
 export const levelForPercent = (percent: number): WarningLevel | null => {
   if (Math.round(percent) >= CRITICAL_PERCENT) return 'critical';
   if (Math.round(percent) >= WARN_PERCENT) return 'warn';

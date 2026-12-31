@@ -90,7 +90,6 @@ const summary = {
   diskSpeeds: stats.diskSpeeds,
   programs: stats.programs,
   history: { cpu: stats.history.cpu.length, gpu: stats.history.gpu.length },
-  warnings: stats.warnings,
 };
 console.log(JSON.stringify(summary, null, 2));
 

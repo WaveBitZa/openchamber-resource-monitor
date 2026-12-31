@@ -9,7 +9,7 @@ It continues [System Monitor](https://github.com/fuchs-alexander/openchamber-sys
   <img src="docs/section-disks.png" alt="The System section in the light theme with the disks tile open: free space, a bar and the read and write speed of every disk" width="280">
 </p>
 
-It lives in the **Work Status** panel, as the section **System**. Four tiles show how busy or full each part is, with a bar and a chart. The bar turns yellow as a warning and red when it is almost full. Click a tile to open it, and open as many as you like. OpenChamber gives a section at most 480 px; past that the mouse wheel scrolls it:
+It lives in the **Work Status** panel, as the section **System**. Four tiles show how busy or full each part is, with a bar and a chart. The bar turns yellow at 80 % and red at 90 %. Click a tile to open it, and open as many as you like. OpenChamber gives a section at most 480 px; past that the mouse wheel scrolls it:
 
 - **CPU**: the load of every thread, and the five busiest programs.
 - **Memory**: what is in use, swap, and the five programs using the most.
@@ -62,12 +62,9 @@ A value the system does not provide is left out or shown as *not available*, nev
 
 Windows does not share the CPU temperature with normal programs. If [MSI Afterburner](https://www.msi.com/Landing/afterburner/graphics-cards) is running, this extension reads the values Afterburner already measures: the CPU temperature, and the temperature and power of a graphics card that is not from NVIDIA. NVIDIA cards need nothing extra. Without Afterburner everything else works the same. The extension installs no driver and never needs administrator rights.
 
-## Warnings
+## Colours
 
-| | Yellow | Red |
-|---|---|---|
-| Memory, every disk, GPU memory | 90 % used | 95 % used |
-| CPU, GPU | 90 % or more for a full minute | – |
+CPU, memory, GPU and every disk turn yellow at 80 % and red at 90 %.
 
 ## Why it needs a local service
 

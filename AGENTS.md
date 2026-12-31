@@ -5,7 +5,7 @@ OpenChamber extension (SDK `@openchamber/sdk`, manifest in `package.json` → `o
 ## Layout
 
 - `src/shared/stats.ts`: the `/stats` contract, limits and thresholds. Both sides import it.
-- `src/service/`: the service. `main.ts` (HTTP on 127.0.0.1, token check), `sampler.ts` (tick at the chosen pace, 2 s by default, 30 s idle stop, history, failure policy), `warnings.ts`, `env.ts` (platform, container).
+- `src/service/`: the service. `main.ts` (HTTP on 127.0.0.1, token check), `sampler.ts` (tick at the chosen pace, 2 s by default, 30 s idle stop, history, failure policy), `env.ts` (platform, container).
 - `src/service/collectors/parse-*.ts`: **pure** parsers, text in, typed values out. `cpu-mem.ts`, `gpu.ts`, `disks.ts`, `details.ts`, `windows.ts` run the tools and call the parsers.
 - `details.ts`: programs, disk speeds and the CPU temperature. Measured only while a frame asks with `?details=1`.
 - `windows.ts`: one long-lived PowerShell helper that sleeps until it is asked a question on its standard input.
