@@ -34,6 +34,8 @@ const pollerHarness = () => {
   const scheduled: number[] = [];
   let answers: (() => Promise<{ status: number; body: string }>)[] = [];
   let visible = true;
+  let interval = 2000;
+  let clock = 0;
   const poller = createPoller({
     request: () => {
       const next = answers.shift();
@@ -42,6 +44,8 @@ const pollerHarness = () => {
     },
     onState: (state) => states.push(state),
     visible: () => visible,
+    interval: () => interval,
+    now: () => clock,
     schedule: (_fn, ms) => {
       scheduled.push(ms);
       return () => undefined;
@@ -53,6 +57,8 @@ const pollerHarness = () => {
     scheduled,
     answer: (fn: () => Promise<{ status: number; body: string }>) => { answers.push(fn); },
     hide: () => { visible = false; },
+    pace: (ms: number) => { interval = ms; },
+    pass: (ms: number) => { clock += ms; },
     reset: () => { answers = []; },
   };
 };
@@ -65,6 +71,17 @@ describe('poller', () => {
     await flush();
     expect(h.states).toEqual([{ kind: 'ready', stats: stats(10) }]);
     expect(h.scheduled).toEqual([2000]);
+  });
+
+  test('keeps the chosen pace from question to question', async () => {
+    const h = pollerHarness();
+    h.pace(50);
+    for (const [took, sampledAt] of [[12, 10], [80, 20]] as const) {
+      h.answer(async () => { h.pass(took); return { status: 200, body: JSON.stringify(stats(sampledAt)) }; });
+      h.poller.poll();
+      await flush();
+    }
+    expect(h.scheduled).toEqual([38, 10]);
   });
 
   test('drops an answer older than the one shown', async () => {

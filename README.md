@@ -9,7 +9,7 @@ It continues [System Monitor](https://github.com/fuchs-alexander/openchamber-sys
   <img src="docs/section-disks.png" alt="The System section in the light theme with the disks tile open: free space, a bar and the read and write speed of every disk" width="280">
 </p>
 
-It lives in the **Work Status** panel, as the section **System**. Four tiles show how busy or full each part is, with a bar and a chart of the last two minutes. The bar turns yellow as a warning and red when it is almost full. Click a tile to open it. When the open tiles no longer fit, the one opened longest ago closes, so the section never scrolls:
+It lives in the **Work Status** panel, as the section **System**. Four tiles show how busy or full each part is, with a bar and a chart. The bar turns yellow as a warning and red when it is almost full. Click a tile to open it, and open as many as you like. OpenChamber gives a section at most 480 px; past that the mouse wheel scrolls it:
 
 - **CPU**: the load of every thread, and the five busiest programs.
 - **Memory**: what is in use, swap, and the five programs using the most.
@@ -33,6 +33,12 @@ You need OpenChamber 2.0.1 or newer, on desktop or web. VS Code and mobile do no
 It has its own id, so it can stand beside the old System Monitor. Remove that one when you no longer need it.
 
 OpenChamber offers an **Update** button when a newer version is published here. To pin a version, add it to the URL: `…/openchamber-resource-monitor#v2.0.0`.
+
+## Update speed
+
+It measures every 2 seconds. To change that, open **Settings → Extensions → Resource Monitor** and choose **Update every**: from 50 ms to 10 seconds. This needs OpenChamber 2.11.1 or newer; older versions keep 2 seconds.
+
+At fast speeds some readings take their own time: the list of programs comes once a second, temperatures too, and a graphics driver has a new value a few times a second. Loads are averaged over a quarter of a second, because the system's own counters are too coarse for less. The charts cover 60 readings, and never less than 30 seconds.
 
 ## What it measures, and where
 
@@ -67,7 +73,7 @@ Windows does not share the CPU temperature with normal programs. If [MSI Afterbu
 
 The section runs in a sandboxed iframe that cannot read anything from the system. A small Node service in this package does the measuring. OpenChamber starts it with its own runtime, on `127.0.0.1` only, and passes the section's requests through.
 
-The service only reads, and sends nothing anywhere. It runs these commands, depending on the system: `df`, `ioreg`, `vm_stat`, `sysctl`, `ps`, `nvidia-smi`, `powershell`. It measures only while the section is open (every 2 seconds) and goes idle 30 seconds after the last request.
+The service only reads, and sends nothing anywhere. It runs these commands, depending on the system: `df`, `ioreg`, `vm_stat`, `sysctl`, `ps`, `nvidia-smi`, `powershell`. It measures only while the section is open and goes idle 30 seconds after the last request.
 
 ## Known limits
 

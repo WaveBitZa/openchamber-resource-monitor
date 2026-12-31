@@ -1,5 +1,5 @@
 // Started by OpenChamber with the app's own runtime (Node, Electron as Node, or Bun).
-// Listens on 127.0.0.1 only; the host proxies the panel's requests and adds the token.
+// Listens on 127.0.0.1 only; the host proxies the section's requests and adds the token.
 import http from 'node:http';
 
 import { createCpuMemCollector } from './collectors/cpu-mem.ts';
@@ -9,6 +9,7 @@ import { createGpuCollector } from './collectors/gpu.ts';
 import { createHelper } from './collectors/windows.ts';
 import { currentPlatform, detectContainer } from './env.ts';
 import { createSampler } from './sampler.ts';
+import { intervalFrom } from '../shared/stats.ts';
 
 const port = Number(process.env.OPENCHAMBER_SERVICE_PORT);
 const token = process.env.OPENCHAMBER_SERVICE_TOKEN ?? '';
@@ -54,7 +55,7 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (pathname === '/stats' && req.method === 'GET') {
-    sampler.stats(searchParams.get('details') === '1').then(
+    sampler.stats(searchParams.get('details') === '1', intervalFrom(searchParams.get('interval'))).then(
       (stats) => send(res, 200, stats),
       () => send(res, 503, { error: 'not-ready' }),
     );

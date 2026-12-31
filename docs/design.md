@@ -4,11 +4,11 @@ Written by Alexander Fuchs for System Monitor 1.0 and kept up to date for Resour
 
 ## Goal
 
-An OpenChamber extension for all users that shows the load of the machine OpenChamber runs on: one section in the Work Status panel, with tiles that open for the details. macOS, Linux and Windows. All OpenChamber languages. Fixed thresholds, no settings.
+An OpenChamber extension for all users that shows the load of the machine OpenChamber runs on: one section in the Work Status panel, with tiles that open for the details. macOS, Linux and Windows. All OpenChamber languages. Fixed thresholds; the one setting is the pace.
 
 ## Approach
 
-The service measures and computes; the frame only draws. One service per OpenChamber instance samples every 2 s while the frame asks, keeps a 60-point ring buffer (2 minutes) and evaluates the warning rules. The frame fetches a finished snapshot from `GET /stats`, so every open window shows the same and the history survives folding the section. Rejected: the frame computing deltas themselves (duplicate logic, diverging views); a native helper binary (cross-compilation, unsigned binaries, no clear gain).
+The service measures and computes; the frame only draws. One service per OpenChamber instance samples at the chosen pace (2 s by default) while the frame asks, keeps the points of the charts and evaluates the warning rules. The frame fetches a finished snapshot from `GET /stats`, so every open window shows the same and the history survives folding the section. Rejected: the frame computing deltas themselves (duplicate logic, diverging views); a native helper binary (cross-compilation, unsigned binaries, no clear gain).
 
 ## Contract
 
@@ -20,6 +20,8 @@ The service measures and computes; the frame only draws. One service per OpenCha
 - 30 s without a request: stop, end helper processes, drop the history.
 - Programs (every 4 s), disk speeds and the CPU temperature (every 2 s) are "details": measured beside the tick, and only while a frame asks with `?details=1`. They stop 6 s after the last frame closes.
 - Disks every 30 s. A failing source keeps its last value for two failures and reports `unavailable` on the third; anything unavailable is retried after 60 s.
+
+- The pace is a setting (50 ms to 10 s) that the frame passes along. Below 1 s one nvidia-smi keeps printing (`-lms`) instead of one starting per reading, which costs about 90 ms each; it ends when its output has no reader. Loads and speeds compare with a reading at least 250 ms old, because Windows counts processor time in steps of about 16 ms.
 
 ## Sources
 
@@ -41,4 +43,4 @@ Memory, disks and GPU memory: yellow at 90 %, red at 95 %. CPU and GPU: yellow a
 
 ## Out of scope
 
-Settings, network, fan speeds, battery, other sensor programs (HWiNFO, LibreHardwareMonitor), container detection on macOS/Windows hosts, VS Code and mobile (OpenChamber loads no extensions there).
+Other settings, network, fan speeds, battery, other sensor programs (HWiNFO, LibreHardwareMonitor), container detection on macOS/Windows hosts, VS Code and mobile (OpenChamber loads no extensions there).

@@ -5,7 +5,7 @@
 //
 // In the address: ?demo shows invented values (for the pictures in the README),
 // ?light the light theme, ?width=300 another width, ?open=memory,disks the open
-// tiles (?open= for none), ?locale=de a language, ?only no buttons, ?zoom=1.6 larger.
+// tiles (?open= for none), ?interval=50 the pace, ?locale=de a language, ?only no buttons, ?zoom=1.6 larger.
 //
 // A minimal stand-in for the host: it loads the built frame in a sandboxed
 // iframe, answers the SDK handshake with a theme and locale, and passes
@@ -68,7 +68,7 @@ const frame = document.getElementById('status');
 const envelope = { channel: 'openchamber.sdk', v: 1 };
 const ready = () => ({ ...envelope, type: 'ready', payload: {
   theme: { mode, tokens: themes[mode] }, locale, directory: null, session: null, surface: 'status',
-  connection: { connected: false, account: null }, settings: {}, item: null } });
+  connection: { connected: false, account: null }, settings: { 'update-interval': query.get('interval') ?? '2000' }, item: null } });
 const pushReady = () => frame.contentWindow.postMessage(ready(), '*');
 if (!query.has('only')) document.getElementById('theme').onclick = () => { mode = mode === 'dark' ? 'light' : 'dark'; document.body.className = mode; pushReady(); };
 addEventListener('message', async (event) => {

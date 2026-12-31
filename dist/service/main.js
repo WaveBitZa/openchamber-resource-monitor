@@ -6,10 +6,24 @@ import os from "node:os";
 
 // src/shared/stats.ts
 var SAMPLE_INTERVAL_MS = 2000;
-var HISTORY_LENGTH = 60;
+var FASTEST_INTERVAL_MS = 50;
+var SLOWEST_INTERVAL_MS = 1e4;
+var intervalFrom = (value) => {
+  const ms = Number(value);
+  if (!value || !Number.isFinite(ms))
+    return SAMPLE_INTERVAL_MS;
+  return Math.min(SLOWEST_INTERVAL_MS, Math.max(FASTEST_INTERVAL_MS, Math.round(ms)));
+};
+var historyShape = (intervalMs) => {
+  const window = Math.max(60 * intervalMs, 30000);
+  const length = Math.min(150, Math.ceil(window / intervalMs));
+  return { every: window / length, length };
+};
+var AVERAGE_MS = 250;
+var COSTLY_INTERVAL_MS = 500;
 var IDLE_STOP_MS = 30000;
 var DISK_INTERVAL_MS = 30000;
-var PROGRAMS_INTERVAL_MS = 4000;
+var programsInterval = (intervalMs) => Math.max(1000, 2 * intervalMs);
 var PROGRAMS_SHOWN = 5;
 var DETAILS_STOP_MS = 6000;
 var RETRY_UNAVAILABLE_MS = 60000;
@@ -41,8 +55,9 @@ var busiestGpu = (gpus) => {
 var memoryPercent = (memory) => memory.status === "ok" && memory.total > 0 ? memory.used / memory.total * 100 : null;
 
 // src/service/collectors/exec.ts
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { createInterface } from "node:readline";
 var EXEC_TIMEOUT_MS = 3000;
 var run = async (commands, args, timeout = EXEC_TIMEOUT_MS, env = process.env) => {
   for (const command of commands) {
@@ -66,6 +81,74 @@ var readText = async (path) => {
   } catch {
     return null;
   }
+};
+var stream = (commands, args, onLine, env) => {
+  let child = null;
+  let ended = false;
+  const start = ([command, ...rest]) => {
+    if (!command) {
+      ended = true;
+      return;
+    }
+    const proc = spawn(command, args, { env, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+    child = proc;
+    proc.once("error", () => {
+      if (!ended)
+        start(rest);
+    });
+    proc.once("exit", () => {
+      ended = true;
+    });
+    if (proc.stdout)
+      createInterface({ input: proc.stdout }).on("line", onLine);
+  };
+  start(commands);
+  return {
+    stop: () => {
+      ended = true;
+      child?.kill();
+    },
+    ended: () => ended
+  };
+};
+
+// src/service/collectors/pace.ts
+var unhurried = (read, everyMs, now) => {
+  let last = null;
+  let busy = null;
+  return () => {
+    const age = last ? now() - last.at : Infinity;
+    if (last && age < everyMs)
+      return Promise.resolve(last.value);
+    const at = now();
+    busy ??= read().then((value) => {
+      last = { value, at };
+      return value;
+    }).finally(() => {
+      busy = null;
+    });
+    if (!last || age >= 2 * everyMs)
+      return busy;
+    busy.catch(() => {
+      return;
+    });
+    return Promise.resolve(last.value);
+  };
+};
+var createBaseline = (averageMs = AVERAGE_MS) => {
+  let kept = [];
+  return {
+    compare: (value, at) => {
+      while (kept[1] && at - kept[1].at >= averageMs)
+        kept.shift();
+      const before = kept[0]?.value ?? null;
+      kept.push({ value, at });
+      return before;
+    },
+    reset: () => {
+      kept = [];
+    }
+  };
 };
 
 // src/service/collectors/parse-memory.ts
@@ -211,8 +294,8 @@ var readCgroupMemory = async () => {
   });
 };
 var createCpuMemCollector = (platform, container, now) => {
-  let previousTimes = [];
-  let previousCgroup = null;
+  const times = createBaseline();
+  const cgroup = createBaseline();
   let swap = null;
   const readSwap = async () => {
     const at = now();
@@ -222,35 +305,40 @@ var createCpuMemCollector = (platform, container, now) => {
     swap = { value: result.ok ? parseSwapUsage(result.stdout) : null, at };
     return swap.value;
   };
-  const readCgroupBaseline = async () => {
-    if (!container)
-      return;
-    const { usageUsec } = await readCgroupCpu();
-    previousCgroup = usageUsec === null ? null : { usageUsec, at: now() };
+  const vmStat = unhurried(() => run(["/usr/bin/vm_stat", "vm_stat"], []), COSTLY_INTERVAL_MS, now);
+  const cgroupUsage = (usageUsec) => {
+    const at = now();
+    if (usageUsec === null) {
+      cgroup.reset();
+      return null;
+    }
+    const before = cgroup.compare({ usageUsec, at }, at);
+    return before && { before, usageUsec, at };
   };
   return {
     prime: async () => {
-      previousTimes = coreTimes();
-      await readCgroupBaseline();
+      times.reset();
+      cgroup.reset();
+      times.compare(coreTimes(), now());
+      if (container)
+        cgroupUsage((await readCgroupCpu()).usageUsec);
     },
     cpu: async () => {
-      const times = coreTimes();
-      const host = cpuUsage(previousTimes, times);
-      previousTimes = times;
+      const cores = os.cpus();
+      const current = cores.map((core) => core.times);
+      const host = cpuUsage(times.compare(current, now()) ?? [], current);
       const load = platform === "win32" ? null : os.loadavg();
       const base = {
-        cores: times.length,
-        model: os.cpus()[0]?.model.trim() || null,
+        cores: cores.length,
+        model: cores[0]?.model.trim() || null,
         temperature: null,
         load: load ? [load[0] ?? 0, load[1] ?? 0, load[2] ?? 0] : null
       };
       if (container) {
         const { limitCores, usageUsec } = await readCgroupCpu();
-        const before = previousCgroup;
-        const at = now();
-        previousCgroup = usageUsec === null ? null : { usageUsec, at };
+        const usage = cgroupUsage(usageUsec);
         if (limitCores !== null) {
-          const total = before && usageUsec !== null ? limitedCpuUsage(before.usageUsec, usageUsec, at - before.at, limitCores) : null;
+          const total = usage ? limitedCpuUsage(usage.before.usageUsec, usage.usageUsec, usage.at - usage.before.at, limitCores) : null;
           if (total === null)
             return unavailable("failed");
           return { status: "ok", total, perCore: [], limitCores, ...base };
@@ -279,7 +367,7 @@ var createCpuMemCollector = (platform, container, now) => {
         };
       }
       if (platform === "darwin") {
-        const [vm, swapUsage] = await Promise.all([run(["/usr/bin/vm_stat", "vm_stat"], []), readSwap()]);
+        const [vm, swapUsage] = await Promise.all([vmStat(), readSwap()]);
         if (!vm.ok)
           return unavailable(vm.missing ? "tool-missing" : "failed", "vm_stat");
         const used = parseVmStat(vm.stdout);
@@ -543,8 +631,8 @@ var withAfterburner = (devices, reading) => {
 };
 
 // src/service/collectors/windows.ts
-import { spawn } from "node:child_process";
-import { createInterface } from "node:readline";
+import { spawn as spawn2 } from "node:child_process";
+import { createInterface as createInterface2 } from "node:readline";
 var systemRoot = process.env.SystemRoot ?? process.env.SYSTEMROOT ?? "C:\\Windows";
 var POWERSHELL = [`${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`, "powershell.exe"];
 var NVIDIA_SMI_WIN32 = ["nvidia-smi.exe", `${systemRoot}\\System32\\nvidia-smi.exe`];
@@ -560,6 +648,7 @@ var nvidiaEnv = (source = process.env) => {
   return { ...source, ProgramFiles: `${entry("SYSTEMDRIVE") ?? "C:"}\\Program Files` };
 };
 var runPowerShell = (script, timeout) => run(POWERSHELL, [...POWERSHELL_ARGS, script], timeout, powerShellEnv());
+var AFTERBURNER_INTERVAL_MS = 1000;
 var HELPER_SCRIPT = `
 $ErrorActionPreference = 'Stop'
 $out = New-Object IO.StreamWriter ([Console]::OpenStandardOutput()), (New-Object Text.UTF8Encoding $false)
@@ -642,7 +731,7 @@ var createHelper = (timeoutMs = ANSWER_TIMEOUT_MS) => {
       giveUp();
       return;
     }
-    const proc = spawn(command, [...POWERSHELL_ARGS, HELPER_SCRIPT], {
+    const proc = spawn2(command, [...POWERSHELL_ARGS, HELPER_SCRIPT], {
       env: powerShellEnv(),
       stdio: ["pipe", "pipe", "ignore"],
       windowsHide: true
@@ -670,7 +759,7 @@ var createHelper = (timeoutMs = ANSWER_TIMEOUT_MS) => {
       proc.stdin?.write(`${id} ${question}
 `);
     if (proc.stdout) {
-      createInterface({ input: proc.stdout }).on("line", (line) => {
+      createInterface2({ input: proc.stdout }).on("line", (line) => {
         const match = /^(\d+) (ok|failed) ?(.*)$/.exec(line);
         if (!match)
           return;
@@ -893,15 +982,13 @@ var readLinuxProcesses = async () => {
   return { at: performance.now(), processes };
 };
 var createDetailsCollector = (platform, helper) => {
-  let previousIo = null;
+  const io = createBaseline();
+  const clock = () => performance.now();
+  const afterburnerText = unhurried(async () => helper?.ask("afterburner") ?? null, AFTERBURNER_INTERVAL_MS, clock);
+  const hwmon = unhurried(readHwmon, AFTERBURNER_INTERVAL_MS, clock);
   let previousProcesses = null;
   let devices = null;
-  const speedsSince = (sample) => {
-    const speeds = sample ? diskSpeeds(previousIo, sample) : new Map;
-    if (sample)
-      previousIo = sample;
-    return speeds;
-  };
+  const speedsSince = (sample) => sample ? diskSpeeds(io.compare(sample, clock()), sample) : new Map;
   const programsSince = (sample, limitCores) => {
     const loads = processLoads(previousProcesses, sample, limitCores ?? os2.cpus().length);
     previousProcesses = sample;
@@ -910,15 +997,15 @@ var createDetailsCollector = (platform, helper) => {
   return {
     sensors: async () => {
       if (platform === "win32" && helper) {
-        const [io, afterburner] = await Promise.all([helper.ask("io"), helper.ask("afterburner")]);
+        const [counters, afterburner] = await Promise.all([helper.ask("io"), afterburnerText()]);
         return {
-          speeds: speedsSince(io === null ? null : parseHelperIo(io)),
+          speeds: speedsSince(counters === null ? null : parseHelperIo(counters)),
           cpuTemperature: parseAfterburner(afterburner ?? "", Date.now()).cpu
         };
       }
       if (platform === "linux") {
         devices ??= readLinuxDevices();
-        const [names, counters, sensors] = await Promise.all([devices, readText("/proc/diskstats"), readHwmon()]);
+        const [names, counters, sensors] = await Promise.all([devices, readText("/proc/diskstats"), hwmon()]);
         const byDevice = speedsSince(counters === null ? null : parseDiskstats(counters, performance.now()));
         const speeds = new Map;
         for (const [mount, device] of names) {
@@ -952,7 +1039,7 @@ var createDetailsCollector = (platform, helper) => {
       return unavailable("unsupported");
     },
     reset: () => {
-      previousIo = null;
+      io.reset();
       previousProcesses = null;
       devices = null;
     }
@@ -1040,6 +1127,51 @@ var readNvidia = async (commands, env) => {
     return { missing: result.missing };
   return { devices: parseNvidiaSmi(result.stdout) };
 };
+var STREAM_BELOW_MS = 1000;
+var FASTEST_STREAM_MS = 100;
+var STALE_MS = 3000;
+var RESTART_MS = 30000;
+var createNvidiaReader = (commands, env) => {
+  const now = () => performance.now();
+  const once = unhurried(() => readNvidia(commands, env), COSTLY_INTERVAL_MS, now);
+  let running = null;
+  const latest = new Map;
+  const stop = () => {
+    running?.feed.stop();
+    running = null;
+    latest.clear();
+  };
+  return {
+    read: async (intervalMs) => {
+      if (intervalMs >= STREAM_BELOW_MS) {
+        stop();
+        return once();
+      }
+      const every = Math.max(FASTEST_STREAM_MS, intervalMs);
+      if (running && running.every !== every)
+        stop();
+      const fresh = [...latest].filter(([, card]) => now() - card.at < STALE_MS).sort(([left], [right]) => Number(left) - Number(right));
+      if (fresh.length > 0)
+        return { devices: fresh.flatMap(([, card]) => card.devices) };
+      const single = await once();
+      if ("devices" in single && single.devices.length > 0 && (!running || running.feed.ended() && now() - running.startedAt >= RESTART_MS)) {
+        const args = [`--query-gpu=index,${NVIDIA_QUERY}`, "--format=csv,noheader,nounits", "-lms", String(every)];
+        running = {
+          every,
+          startedAt: now(),
+          feed: stream(commands, args, (line) => {
+            const comma = line.indexOf(",");
+            const devices = parseNvidiaSmi(line.slice(comma + 1));
+            if (comma > 0 && devices.length > 0)
+              latest.set(line.slice(0, comma).trim(), { devices, at: now() });
+          }, env)
+        };
+      }
+      return single;
+    },
+    stop
+  };
+};
 var readAmdCards = async () => {
   const entries = await readdir2("/sys/class/drm").catch(() => []);
   const cards = entries.filter((name) => /^card\d+$/.test(name));
@@ -1060,9 +1192,10 @@ var readAmdCards = async () => {
 };
 var createGpuCollector = (platform, helper) => {
   if (platform === "darwin") {
+    const ioreg = unhurried(() => run(["/usr/sbin/ioreg", "ioreg"], ["-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"]), COSTLY_INTERVAL_MS, () => performance.now());
     return {
       read: async () => {
-        const result = await run(["/usr/sbin/ioreg", "ioreg"], ["-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"]);
+        const result = await ioreg();
         if (!result.ok)
           return unavailable(result.missing ? "tool-missing" : "failed", "ioreg");
         return found(parseIoreg(result.stdout));
@@ -1073,9 +1206,10 @@ var createGpuCollector = (platform, helper) => {
     };
   }
   if (platform === "linux") {
+    const reader = createNvidiaReader(["nvidia-smi", "/usr/bin/nvidia-smi"]);
     return {
-      read: async () => {
-        const nvidia = await readNvidia(["nvidia-smi", "/usr/bin/nvidia-smi"]);
+      read: async (intervalMs = SAMPLE_INTERVAL_MS) => {
+        const nvidia = await reader.read(intervalMs);
         if ("devices" in nvidia && nvidia.devices.length > 0)
           return { status: "ok", devices: nvidia.devices };
         const amd = parseAmdCards(await readAmdCards());
@@ -1085,19 +1219,19 @@ var createGpuCollector = (platform, helper) => {
           return unavailable("failed", "nvidia-smi");
         return unavailable("no-device");
       },
-      stop: () => {
-        return;
-      }
+      stop: reader.stop
     };
   }
   if (platform === "win32" && helper) {
-    let previous = null;
+    const reader = createNvidiaReader(NVIDIA_SMI_WIN32, nvidiaEnv());
+    const baseline = createBaseline();
+    const afterburnerText = unhurried(() => helper.ask("afterburner"), AFTERBURNER_INTERVAL_MS, () => performance.now());
     let useNvidia = true;
     let nvidiaWorks = false;
     return {
-      read: async () => {
+      read: async (intervalMs = SAMPLE_INTERVAL_MS) => {
         if (useNvidia) {
-          const nvidia = await readNvidia(NVIDIA_SMI_WIN32, nvidiaEnv());
+          const nvidia = await reader.read(intervalMs);
           if ("devices" in nvidia && nvidia.devices.length > 0) {
             nvidiaWorks = true;
             return { status: "ok", devices: nvidia.devices };
@@ -1107,18 +1241,18 @@ var createGpuCollector = (platform, helper) => {
           if ("missing" in nvidia && nvidia.missing)
             useNvidia = false;
         }
-        const [counters, afterburner] = await Promise.all([helper.ask("gpu"), helper.ask("afterburner")]);
+        const [counters, afterburner] = await Promise.all([helper.ask("gpu"), afterburnerText()]);
         const sample = counters === null ? null : parseHelperGpu(counters);
         if (!sample)
           return helper.missing() ? unavailable("tool-missing", "powershell") : unavailable("failed");
-        const devices = windowsGpus(previous, sample);
-        previous = sample;
+        const devices = windowsGpus(baseline.compare(sample, performance.now()), sample);
         return found(withAfterburner(devices, parseAfterburner(afterburner ?? "", Date.now())));
       },
       stop: () => {
         useNvidia = true;
         nvidiaWorks = false;
-        previous = null;
+        reader.stop();
+        baseline.reset();
       }
     };
   }
@@ -1148,15 +1282,12 @@ var detectContainer = async (platform) => {
 };
 
 // src/service/warnings.ts
-var SUSTAINED_SAMPLES = 30;
-var sustainedHigh = (history) => {
-  if (history.length < SUSTAINED_SAMPLES)
-    return false;
-  return history.slice(-SUSTAINED_SAMPLES).every((value) => value !== null && value >= WARN_PERCENT);
-};
+var SUSTAINED_MS = 60000;
+var highSince = (since, value, now) => value !== null && value >= WARN_PERCENT ? since ?? now : null;
+var sustained = (since, now) => since !== null && now - since >= SUSTAINED_MS;
 var evaluateWarnings = (input) => {
   const warnings = [];
-  if (input.cpu.status === "ok" && sustainedHigh(input.cpuHistory)) {
+  if (input.cpu.status === "ok" && sustained(input.cpuHighSince, input.now)) {
     warnings.push({ kind: "cpu", level: "warn" });
   }
   if (input.memory.status === "ok" && input.memory.total > 0) {
@@ -1164,7 +1295,7 @@ var evaluateWarnings = (input) => {
     if (level)
       warnings.push({ kind: "memory", level });
   }
-  if (sustainedHigh(input.gpuHistory)) {
+  if (sustained(input.gpuHighSince, input.now)) {
     warnings.push({ kind: "gpu", level: "warn" });
   }
   return warnings;
@@ -1172,6 +1303,7 @@ var evaluateWarnings = (input) => {
 
 // src/service/sampler.ts
 var PRIME_MS = 500;
+var SHORTEST_PAUSE_MS = 10;
 var freshSource = () => ({ value: unavailable("failed"), lastGood: null, failures: 0, retryAt: 0 });
 var settle = (source, result, now) => {
   if (result.status === "ok") {
@@ -1200,15 +1332,11 @@ var safely = async (read) => {
   }
 };
 var due = (source, now) => source.retryAt <= now;
-var pushHistory = (history, value) => {
-  history.push(value);
-  if (history.length > HISTORY_LENGTH)
-    history.splice(0, history.length - HISTORY_LENGTH);
-};
 var createSampler = (deps) => {
   let generation = 0;
   let active = false;
   let lastRequest = 0;
+  let interval = SAMPLE_INTERVAL_MS;
   let cancelTimer = null;
   let first = null;
   let snapshot = null;
@@ -1221,6 +1349,9 @@ var createSampler = (deps) => {
   let memoryHistory = [];
   let gpuHistory = [];
   let diskHistory = [];
+  let pointDueAt = 0;
+  let cpuHighSince = null;
+  let gpuHighSince = null;
   let detailsUntil = 0;
   let programs = freshSource();
   let programsRead = false;
@@ -1247,6 +1378,9 @@ var createSampler = (deps) => {
     memoryHistory = [];
     gpuHistory = [];
     diskHistory = [];
+    pointDueAt = 0;
+    cpuHighSince = null;
+    gpuHighSince = null;
     detailsUntil = 0;
     clearDetails();
     snapshot = null;
@@ -1282,7 +1416,7 @@ var createSampler = (deps) => {
     }
     if (!programsBusy && now >= programsDueAt && due(programs, now)) {
       programsBusy = true;
-      programsDueAt = programsRead ? now + PROGRAMS_INTERVAL_MS : now;
+      programsDueAt = programsRead ? now + programsInterval(interval) : now;
       safely(() => deps.details.programs(cpu.value.status === "ok" ? cpu.value.limitCores : null)).then((result) => {
         if (current !== generation)
           return;
@@ -1300,7 +1434,7 @@ var createSampler = (deps) => {
     const [cpuResult, memoryResult, gpuResult, diskResult] = await Promise.all([
       due(cpu, now) ? safely(deps.cpuMem.cpu) : null,
       due(memory, now) ? safely(deps.cpuMem.memory) : null,
-      due(gpu, now) ? safely(deps.gpu.read) : null,
+      due(gpu, now) ? safely(() => deps.gpu.read(interval)) : null,
       readDisks ? safely(deps.disks) : null
     ]);
     if (current !== generation)
@@ -1316,10 +1450,19 @@ var createSampler = (deps) => {
       settle(disks, Array.isArray(diskResult) ? { status: "ok", items: diskResult, sampledAt: settledAt } : diskResult, settledAt);
       disksDueAt = settledAt + DISK_INTERVAL_MS;
     }
-    pushHistory(cpuHistory, cpu.value.status === "ok" ? cpu.value.total : null);
-    pushHistory(memoryHistory, memoryPercent(memory.value));
-    pushHistory(gpuHistory, busiestGpu(gpu.value));
-    pushHistory(diskHistory, speeds.size > 0 ? [...speeds.values()].reduce((sum, speed) => sum + speed.read + speed.write, 0) : null);
+    const cpuNow = cpu.value.status === "ok" ? cpu.value.total : null;
+    const gpuNow = busiestGpu(gpu.value);
+    cpuHighSince = highSince(cpuHighSince, cpuNow, settledAt);
+    gpuHighSince = highSince(gpuHighSince, gpuNow, settledAt);
+    if (settledAt >= pointDueAt) {
+      const { every, length } = historyShape(interval);
+      pointDueAt = Math.max(pointDueAt + every, settledAt + every / 2);
+      const add = (history, value) => [...history, value].slice(-length);
+      cpuHistory = add(cpuHistory, cpuNow);
+      memoryHistory = add(memoryHistory, memoryPercent(memory.value));
+      gpuHistory = add(gpuHistory, gpuNow);
+      diskHistory = add(diskHistory, speeds.size > 0 ? [...speeds.values()].reduce((sum, speed) => sum + speed.read + speed.write, 0) : null);
+    }
     snapshot = {
       sampledAt: settledAt,
       environment: { platform: deps.platform, container: deps.container },
@@ -1329,16 +1472,17 @@ var createSampler = (deps) => {
       disks: disks.value,
       diskSpeeds: Object.fromEntries(speeds),
       programs: programsRead ? programs.value : null,
-      history: { cpu: [...cpuHistory], memory: [...memoryHistory], gpu: [...gpuHistory], disk: [...diskHistory] },
+      history: { cpu: cpuHistory, memory: memoryHistory, gpu: gpuHistory, disk: diskHistory },
       warnings: evaluateWarnings({
         cpu: cpu.value,
         memory: memory.value,
-        cpuHistory,
-        gpuHistory
+        cpuHighSince,
+        gpuHighSince,
+        now: settledAt
       })
     };
   };
-  const loop = (current) => {
+  const loop = (current, beatAt = deps.now() + interval) => {
     cancelTimer = deps.schedule(() => {
       cancelTimer = null;
       if (current !== generation)
@@ -1349,9 +1493,23 @@ var createSampler = (deps) => {
       }
       tick(current).finally(() => {
         if (current === generation)
-          loop(current);
+          loop(current, Math.max(beatAt + interval, deps.now() + SHORTEST_PAUSE_MS));
       });
-    }, SAMPLE_INTERVAL_MS);
+    }, beatAt - deps.now());
+  };
+  const changePace = (ms) => {
+    if (ms === interval)
+      return;
+    interval = ms;
+    cpuHistory = [];
+    memoryHistory = [];
+    gpuHistory = [];
+    diskHistory = [];
+    pointDueAt = 0;
+    if (!cancelTimer)
+      return;
+    cancelTimer();
+    loop(generation);
   };
   const start = () => {
     active = true;
@@ -1369,10 +1527,11 @@ var createSampler = (deps) => {
     })();
   };
   return {
-    stats: async (details = false) => {
+    stats: async (details = false, intervalMs = SAMPLE_INTERVAL_MS) => {
       lastRequest = deps.now();
+      changePace(intervalMs);
       if (details)
-        detailsUntil = lastRequest + DETAILS_STOP_MS;
+        detailsUntil = lastRequest + Math.max(DETAILS_STOP_MS, 3 * interval);
       if (!active)
         first = start();
       if (first)
@@ -1427,7 +1586,7 @@ var server = http.createServer((req, res) => {
     return;
   }
   if (pathname === "/stats" && req.method === "GET") {
-    sampler.stats(searchParams.get("details") === "1").then((stats) => send(res, 200, stats), () => send(res, 503, { error: "not-ready" }));
+    sampler.stats(searchParams.get("details") === "1", intervalFrom(searchParams.get("interval"))).then((stats) => send(res, 200, stats), () => send(res, 503, { error: "not-ready" }));
     return;
   }
   send(res, 404, { error: "not-found" });

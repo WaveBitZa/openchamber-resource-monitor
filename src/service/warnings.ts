@@ -7,30 +7,31 @@ import {
   type Warning,
 } from '../shared/stats.ts';
 
-/** CPU or GPU must stay at or above `WARN_PERCENT` for this many samples (60 s at 2 s). */
-export const SUSTAINED_SAMPLES = 30;
+/** CPU or GPU must stay at or above `WARN_PERCENT` for this long. */
+export const SUSTAINED_MS = 60_000;
 
-/** True when the last `SUSTAINED_SAMPLES` points all exist and sit at or above the threshold. */
-export const sustainedHigh = (history: (number | null)[]): boolean => {
-  if (history.length < SUSTAINED_SAMPLES) return false;
-  return history.slice(-SUSTAINED_SAMPLES).every((value) => value !== null && value >= WARN_PERCENT);
-};
+/** Since when a load is high; `null` while it is not, or not known. */
+export const highSince = (since: number | null, value: number | null, now: number): number | null =>
+  value !== null && value >= WARN_PERCENT ? since ?? now : null;
+
+const sustained = (since: number | null, now: number): boolean => since !== null && now - since >= SUSTAINED_MS;
 
 export const evaluateWarnings = (input: {
   cpu: CpuStats | Unavailable;
   memory: MemoryStats | Unavailable;
-  cpuHistory: (number | null)[];
-  gpuHistory: (number | null)[];
+  cpuHighSince: number | null;
+  gpuHighSince: number | null;
+  now: number;
 }): Warning[] => {
   const warnings: Warning[] = [];
-  if (input.cpu.status === 'ok' && sustainedHigh(input.cpuHistory)) {
+  if (input.cpu.status === 'ok' && sustained(input.cpuHighSince, input.now)) {
     warnings.push({ kind: 'cpu', level: 'warn' });
   }
   if (input.memory.status === 'ok' && input.memory.total > 0) {
     const level = levelForPercent((input.memory.used / input.memory.total) * 100);
     if (level) warnings.push({ kind: 'memory', level });
   }
-  if (sustainedHigh(input.gpuHistory)) {
+  if (sustained(input.gpuHighSince, input.now)) {
     warnings.push({ kind: 'gpu', level: 'warn' });
   }
   return warnings;

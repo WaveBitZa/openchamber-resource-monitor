@@ -5,13 +5,13 @@ OpenChamber extension (SDK `@openchamber/sdk`, manifest in `package.json` → `o
 ## Layout
 
 - `src/shared/stats.ts`: the `/stats` contract, limits and thresholds. Both sides import it.
-- `src/service/`: the service. `main.ts` (HTTP on 127.0.0.1, token check), `sampler.ts` (2 s tick, 30 s idle stop, history, failure policy), `warnings.ts`, `env.ts` (platform, container).
+- `src/service/`: the service. `main.ts` (HTTP on 127.0.0.1, token check), `sampler.ts` (tick at the chosen pace, 2 s by default, 30 s idle stop, history, failure policy), `warnings.ts`, `env.ts` (platform, container).
 - `src/service/collectors/parse-*.ts`: **pure** parsers, text in, typed values out. `cpu-mem.ts`, `gpu.ts`, `disks.ts`, `details.ts`, `windows.ts` run the tools and call the parsers.
 - `details.ts`: programs, disk speeds and the CPU temperature. Measured only while a frame asks with `?details=1`.
 - `windows.ts`: one long-lived PowerShell helper that sleeps until it is asked a question on its standard input.
 - `src/frame/`: shared frame code: host wiring, poller, `/stats` boundary check, formatting, UI helpers.
 - `src/frame/tiles.ts`: the four tiles, each opening inside itself.
-- `src/status/`: the Work Status section, the whole interface. There is no rail panel or icon: the manifest leaves out `panel.entry` on purpose. OpenChamber lets the section grow to 480 px (320 px before about 2.7.3), then it would scroll, which the owner does not want: one open tile must fit in 480 px, also the CPU with 32 threads, and `tiles.ts` closes the oldest open tile when more do not fit.
+- `src/status/`: the Work Status section, the whole interface. There is no rail panel or icon: the manifest leaves out `panel.entry` on purpose. OpenChamber lets the section grow to 480 px (320 px before about 2.7.3), then it scrolls by wheel, never with a visible scrollbar and never by closing tiles for the user. One open tile must fit in 480 px, also the CPU with 32 threads.
 - The manifest's `statusSection.height` stays at 320 or less, or older OpenChamber versions refuse the package.
 - `src/i18n/messages.ts`: all 13 OpenChamber locales.
 - `test/`: `bun test`; `test/fixtures/` holds real tool output.
@@ -34,6 +34,7 @@ The preview only polls while its tab is visible, like inside OpenChamber.
 - A missing value is `null` or `unavailable`, never 0. A parser that cannot read its input returns `null`.
 - Every new source gets a pure parser and a fixture with real output. Strip serial numbers and other identifiers from fixtures.
 - Windows counters are read raw through `PerformanceCounterCategory.ReadCategory()`, never through WMI classes in a loop: those keep `WmiPrvSE` busy. No `Add-Type`, P/Invoke, drivers or administrator rights.
+- The user can choose 50 ms (`contributes.settings`, passed as `?interval=`). A source that starts a program goes through `unhurried()`, and anything counted between two readings through `createBaseline()` (`pace.ts`).
 - Collectors never throw into the sampler; one failing source must not hide the others.
 - The service runs with a minimal environment (PATH, HOME, temp, locale, Windows system variables). Call system tools by absolute path first, then the bare name. Windows PowerShell hangs when `PSModulePath` is unset or only the system folder, so always start it through `powerShellEnv()` (it sets it empty); `scripts/smoke.mjs` uses the exact variable list OpenChamber passes.
 - Frames are classic IIFE bundles in a sandboxed iframe: no network, no ESM, no Node APIs. Talk to the service only through `host.serviceRequest`.

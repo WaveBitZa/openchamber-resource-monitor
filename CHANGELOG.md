@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.0
+
+- New setting: how often everything updates, from 50 ms to 10 seconds. It is in Settings → Extensions → Resource Monitor (OpenChamber 2.11.1 or newer).
+- All tiles can be open at the same time again. What does not fit in the 480 px OpenChamber gives a section scrolls with the mouse wheel, without a scrollbar.
+
 ## 2.2.3
 
 - The tiles keep their full width when the pointer moves over them.

@@ -1,11 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 
 import { createSampler, settle, type SamplerDeps } from '../src/service/sampler.ts';
-import { evaluateWarnings, sustainedHigh, SUSTAINED_SAMPLES } from '../src/service/warnings.ts';
+import { evaluateWarnings, highSince, SUSTAINED_MS } from '../src/service/warnings.ts';
 import {
   DETAILS_STOP_MS,
-  HISTORY_LENGTH,
+  historyShape,
   IDLE_STOP_MS,
+  intervalFrom,
   RETRY_UNAVAILABLE_MS,
   SAMPLE_INTERVAL_MS,
   unavailable,
@@ -23,6 +24,7 @@ const memoryOk = (used: number, total = 100): MemoryStats => ({ status: 'ok', us
 const gpuOk = (utilization: number | null): GpuStats => ({
   status: 'ok', devices: [{ name: 'GPU', utilization, memUsed: null, memTotal: null, temperature: null, power: null, powerLimit: null }],
 });
+const HISTORY_LENGTH = historyShape(SAMPLE_INTERVAL_MS).length;
 const flush = async () => {
   for (let index = 0; index < 10; index++) await Promise.resolve();
 };
@@ -114,6 +116,43 @@ describe('sampler', () => {
     expect(stats.history.cpu.length).toBe(HISTORY_LENGTH);
     // 65 ticks × 2 s = 130 s → first read plus one every 30 s.
     expect(h.calls.disks).toBe(5);
+  });
+
+  test('a faster pace measures as often, and its chart still covers half a minute', async () => {
+    const h = harness();
+    const sampler = createSampler(h.deps);
+    await sampler.stats(false, 50);
+    const before = h.calls.cpu;
+    for (let second = 0; second < 40; second++) {
+      await h.advance(1_000);
+      await sampler.stats(false, 50);
+    }
+    expect(h.calls.cpu - before).toBe(800);
+    expect((await sampler.stats(false, 50)).history.cpu.length).toBe(150);
+
+    // Back to calm: the charts start over, the measuring goes on.
+    await sampler.stats(false, 2_000);
+    const calm = h.calls.cpu;
+    await h.advance(20_000);
+    expect(h.calls.cpu - calm).toBe(10);
+    expect((await sampler.stats(false, 2_000)).history.cpu.length).toBe(10);
+  });
+
+  test('details survive the slowest pace', async () => {
+    const h = harness();
+    const sampler = createSampler(h.deps);
+    for (let index = 0; index < 4; index++) {
+      await sampler.stats(true, 10_000);
+      await h.advance(10_000);
+    }
+    expect((await sampler.stats(true, 10_000)).programs?.status).toBe('ok');
+  });
+
+  test('the pace from the setting is kept within bounds', () => {
+    expect([null, '', 'fast', '50', '1', '500', '99999'].map(intervalFrom)).toEqual([2000, 2000, 2000, 50, 50, 500, 10_000]);
+    expect(historyShape(2_000)).toEqual({ every: 2_000, length: 60 });
+    expect(historyShape(50)).toEqual({ every: 200, length: 150 });
+    expect(historyShape(500)).toEqual({ every: 500, length: 60 });
   });
 
   test('stops after 30 s without a request and drops the history', async () => {
@@ -229,27 +268,30 @@ describe('sampler', () => {
 });
 
 describe('warnings', () => {
-  const high = Array.from({ length: SUSTAINED_SAMPLES }, () => 95);
-
   test('CPU needs a full minute at or above 90 %', () => {
-    expect(sustainedHigh(high)).toBe(true);
-    expect(sustainedHigh(high.slice(1))).toBe(false);
-    expect(sustainedHigh([...high.slice(1), 89])).toBe(false);
-    expect(sustainedHigh([...high.slice(1), null])).toBe(false);
+    const start = highSince(null, 95, 1_000);
+    expect(start).toBe(1_000);
+    expect(highSince(start, 90, 5_000)).toBe(1_000);
+    expect(highSince(start, 89, 5_000)).toBeNull();
+    expect(highSince(start, null, 5_000)).toBeNull();
+    const after = (ms: number) => evaluateWarnings({ cpu: cpuOk(95), memory: memoryOk(1), cpuHighSince: 1_000, gpuHighSince: null, now: 1_000 + ms });
+    expect(after(SUSTAINED_MS - 1)).toEqual([]);
+    expect(after(SUSTAINED_MS)).toEqual([{ kind: 'cpu', level: 'warn' }]);
   });
 
   test('memory warns at 90 %, critical at 95 %', () => {
     const warnings = evaluateWarnings({
       cpu: cpuOk(100),
       memory: memoryOk(91),
-      cpuHistory: high,
-      gpuHistory: [99],
+      cpuHighSince: 0,
+      gpuHighSince: 1,
+      now: SUSTAINED_MS,
     });
     expect(warnings).toEqual([
       { kind: 'cpu', level: 'warn' },
       { kind: 'memory', level: 'warn' },
     ]);
-    expect(evaluateWarnings({ cpu: cpuOk(1), memory: memoryOk(96), cpuHistory: [], gpuHistory: [] }))
+    expect(evaluateWarnings({ cpu: cpuOk(1), memory: memoryOk(96), cpuHighSince: null, gpuHighSince: null, now: 0 }))
       .toEqual([{ kind: 'memory', level: 'critical' }]);
   });
 });

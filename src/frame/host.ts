@@ -1,6 +1,7 @@
 import { connectHost, type HostClient } from '@openchamber/sdk';
 import { applyHostReady } from '@openchamber/sdk/ui';
 
+import { INTERVAL_SETTING, intervalFrom, SAMPLE_INTERVAL_MS } from '../shared/stats.ts';
 import { messagesFor, type Messages } from '../i18n/messages.ts';
 import { createPoller, type PollState } from './poller.ts';
 
@@ -15,14 +16,17 @@ export const startFrame = (render: (context: FrameContext) => void): HostClient 
   let state: PollState = { kind: 'loading' };
   let locale = 'en';
   let t = messagesFor(locale);
+  let interval = SAMPLE_INTERVAL_MS;
 
   const poller = createPoller({
-    request: () => host.serviceRequest({ method: 'GET', path: '/stats', query: { details: '1' } }),
+    request: () => host.serviceRequest({ method: 'GET', path: '/stats', query: { details: '1', interval: String(interval) } }),
     onState: (next) => {
       state = next;
       draw();
     },
     visible: () => document.visibilityState === 'visible',
+    interval: () => interval,
+    now: () => performance.now(),
     schedule: (fn, ms) => {
       const timer = setTimeout(fn, ms);
       return () => clearTimeout(timer);
@@ -39,6 +43,14 @@ export const startFrame = (render: (context: FrameContext) => void): HostClient 
       document.documentElement.lang = locale;
     }
     draw();
+  });
+
+  // Arrives at the start and again whenever the user changes it in Settings.
+  host.onSettings((settings) => {
+    const chosen = intervalFrom(settings[INTERVAL_SETTING]);
+    if (chosen === interval) return;
+    interval = chosen;
+    poller.poll();
   });
 
   document.addEventListener('visibilitychange', () => {

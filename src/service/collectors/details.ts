@@ -11,7 +11,8 @@ import { linuxDevices } from './parse-disks.ts';
 import { busiestPrograms, parseProcStat, parsePs, processLoads, type ProcessSample } from './parse-programs.ts';
 import { parseAfterburner, parseHelperIo, parseHelperPrograms } from './parse-windows.ts';
 import { readDf } from './disks.ts';
-import type { Helper } from './windows.ts';
+import { createBaseline, unhurried } from './pace.ts';
+import { AFTERBURNER_INTERVAL_MS, type Helper } from './windows.ts';
 
 export type Sensors = { speeds: Map<string, DiskSpeed>; cpuTemperature: number | null };
 
@@ -64,15 +65,16 @@ const readLinuxProcesses = async (): Promise<ProcessSample> => {
 };
 
 export const createDetailsCollector = (platform: Platform, helper: Helper | null): DetailsCollector => {
-  let previousIo: IoSample | null = null;
+  const io = createBaseline<IoSample>();
+  const clock = () => performance.now();
+  const afterburnerText = unhurried(async () => helper?.ask('afterburner') ?? null, AFTERBURNER_INTERVAL_MS, clock);
+  // Temperatures move slowly, and a machine can have dozens of sensor files.
+  const hwmon = unhurried(readHwmon, AFTERBURNER_INTERVAL_MS, clock);
   let previousProcesses: ProcessSample | null = null;
   let devices: Promise<Map<string, string>> | null = null;
 
-  const speedsSince = (sample: IoSample | null): Map<string, DiskSpeed> => {
-    const speeds = sample ? diskSpeeds(previousIo, sample) : new Map<string, DiskSpeed>();
-    if (sample) previousIo = sample;
-    return speeds;
-  };
+  const speedsSince = (sample: IoSample | null): Map<string, DiskSpeed> =>
+    sample ? diskSpeeds(io.compare(sample, clock()), sample) : new Map();
 
   const programsSince = (sample: ProcessSample, limitCores: number | null): ProgramStats => {
     const loads = processLoads(previousProcesses, sample, limitCores ?? os.cpus().length);
@@ -83,15 +85,15 @@ export const createDetailsCollector = (platform: Platform, helper: Helper | null
   return {
     sensors: async () => {
       if (platform === 'win32' && helper) {
-        const [io, afterburner] = await Promise.all([helper.ask('io'), helper.ask('afterburner')]);
+        const [counters, afterburner] = await Promise.all([helper.ask('io'), afterburnerText()]);
         return {
-          speeds: speedsSince(io === null ? null : parseHelperIo(io)),
+          speeds: speedsSince(counters === null ? null : parseHelperIo(counters)),
           cpuTemperature: parseAfterburner(afterburner ?? '', Date.now()).cpu,
         };
       }
       if (platform === 'linux') {
         devices ??= readLinuxDevices();
-        const [names, counters, sensors] = await Promise.all([devices, readText('/proc/diskstats'), readHwmon()]);
+        const [names, counters, sensors] = await Promise.all([devices, readText('/proc/diskstats'), hwmon()]);
         const byDevice = speedsSince(counters === null ? null : parseDiskstats(counters, performance.now()));
         const speeds = new Map<string, DiskSpeed>();
         for (const [mount, device] of names) {
@@ -124,7 +126,7 @@ export const createDetailsCollector = (platform: Platform, helper: Helper | null
     },
 
     reset: () => {
-      previousIo = null;
+      io.reset();
       previousProcesses = null;
       devices = null;
     },

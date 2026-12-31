@@ -1,5 +1,6 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
+import { createInterface } from 'node:readline';
 
 export const EXEC_TIMEOUT_MS = 3_000;
 
@@ -40,4 +41,29 @@ export const readText = async (path: string): Promise<string | null> => {
   } catch {
     return null;
   }
+};
+
+/** A program that keeps printing. `stop` ends it; it also ends when this service does, because its output then has no reader. */
+export const stream = (commands: string[], args: string[], onLine: (line: string) => void, env?: NodeJS.ProcessEnv): { stop: () => void; ended: () => boolean } => {
+  let child: ChildProcess | null = null;
+  let ended = false;
+  const start = ([command, ...rest]: string[]) => {
+    if (!command) {
+      ended = true;
+      return;
+    }
+    const proc = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    child = proc;
+    proc.once('error', () => { if (!ended) start(rest); });
+    proc.once('exit', () => { ended = true; });
+    if (proc.stdout) createInterface({ input: proc.stdout }).on('line', onLine);
+  };
+  start(commands);
+  return {
+    stop: () => {
+      ended = true;
+      child?.kill();
+    },
+    ended: () => ended,
+  };
 };

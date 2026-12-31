@@ -37,6 +37,9 @@ export const nvidiaEnv = (source: NodeJS.ProcessEnv = process.env): NodeJS.Proce
 export const runPowerShell = (script: string, timeout?: number): Promise<ExecResult> =>
   run(POWERSHELL, [...POWERSHELL_ARGS, script], timeout, powerShellEnv());
 
+/** Afterburner itself measures about once a second. */
+export const AFTERBURNER_INTERVAL_MS = 1_000;
+
 /** What the helper can be asked. The answers are parsed in `parse-windows.ts`. */
 export type HelperQuestion = 'disks' | 'io' | 'gpu' | 'programs' | 'afterburner';
 

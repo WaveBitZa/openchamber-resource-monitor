@@ -1,6 +1,6 @@
 {
   "name": "openchamber-resource-monitor",
-  "version": "2.2.3",
+  "version": "2.3.0",
   "description": "OpenChamber extension that shows what keeps the machine busy: every CPU core, memory, GPU, disks, temperatures and the busiest programs.",
   "license": "MIT",
   "private": true,
@@ -33,6 +33,54 @@
         "title": "System",
         "height": 270
       },
+      "settings": [
+        {
+          "title": "Updates",
+          "fields": [
+            {
+              "id": "update-interval",
+              "type": "select",
+              "label": "Update every",
+              "description": "How often the values are measured and shown. Faster updates use more of the processor.",
+              "options": [
+                {
+                  "value": "50",
+                  "label": "50 ms"
+                },
+                {
+                  "value": "100",
+                  "label": "100 ms"
+                },
+                {
+                  "value": "250",
+                  "label": "250 ms"
+                },
+                {
+                  "value": "500",
+                  "label": "500 ms"
+                },
+                {
+                  "value": "1000",
+                  "label": "1 s"
+                },
+                {
+                  "value": "2000",
+                  "label": "2 s"
+                },
+                {
+                  "value": "5000",
+                  "label": "5 s"
+                },
+                {
+                  "value": "10000",
+                  "label": "10 s"
+                }
+              ],
+              "default": "2000"
+            }
+          ]
+        }
+      ],
       "service": {
         "entry": "dist/service/main.js",
         "runtime": "host",

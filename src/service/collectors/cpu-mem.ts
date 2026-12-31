@@ -1,7 +1,8 @@
 import os from 'node:os';
 
-import { unavailable, type CpuStats, type MemoryStats, type Platform, type Unavailable } from '../../shared/stats.ts';
+import { COSTLY_INTERVAL_MS, unavailable, type CpuStats, type MemoryStats, type Platform, type Unavailable } from '../../shared/stats.ts';
 import { readText, run } from './exec.ts';
+import { createBaseline, unhurried } from './pace.ts';
 import { parseCgroupMemory, parseMeminfo, parseSwapUsage, parseVmStat } from './parse-memory.ts';
 import {
   cpuUsage,
@@ -56,8 +57,8 @@ export type CpuMemCollector = {
 };
 
 export const createCpuMemCollector = (platform: Platform, container: boolean, now: () => number): CpuMemCollector => {
-  let previousTimes: CoreTimes[] = [];
-  let previousCgroup: { usageUsec: number; at: number } | null = null;
+  const times = createBaseline<CoreTimes[]>();
+  const cgroup = createBaseline<{ usageUsec: number; at: number }>();
   let swap: { value: { used: number; total: number } | null; at: number } | null = null;
 
   const readSwap = async (): Promise<{ used: number; total: number } | null> => {
@@ -68,26 +69,35 @@ export const createCpuMemCollector = (platform: Platform, container: boolean, no
     return swap.value;
   };
 
-  const readCgroupBaseline = async () => {
-    if (!container) return;
-    const { usageUsec } = await readCgroupCpu();
-    previousCgroup = usageUsec === null ? null : { usageUsec, at: now() };
+  const vmStat = unhurried(() => run(['/usr/bin/vm_stat', 'vm_stat'], []), COSTLY_INTERVAL_MS, now);
+
+  /** Usage now and the one to compare it with. */
+  const cgroupUsage = (usageUsec: number | null) => {
+    const at = now();
+    if (usageUsec === null) {
+      cgroup.reset();
+      return null;
+    }
+    const before = cgroup.compare({ usageUsec, at }, at);
+    return before && { before, usageUsec, at };
   };
 
   return {
     prime: async () => {
-      previousTimes = coreTimes();
-      await readCgroupBaseline();
+      times.reset();
+      cgroup.reset();
+      times.compare(coreTimes(), now());
+      if (container) cgroupUsage((await readCgroupCpu()).usageUsec);
     },
 
     cpu: async () => {
-      const times = coreTimes();
-      const host = cpuUsage(previousTimes, times);
-      previousTimes = times;
+      const cores = os.cpus();
+      const current = cores.map((core) => core.times);
+      const host = cpuUsage(times.compare(current, now()) ?? [], current);
       const load = platform === 'win32' ? null : os.loadavg();
       const base = {
-        cores: times.length,
-        model: os.cpus()[0]?.model.trim() || null,
+        cores: cores.length,
+        model: cores[0]?.model.trim() || null,
         // Comes with the details (`details.ts`).
         temperature: null,
         load: load ? [load[0] ?? 0, load[1] ?? 0, load[2] ?? 0] as [number, number, number] : null,
@@ -95,12 +105,10 @@ export const createCpuMemCollector = (platform: Platform, container: boolean, no
 
       if (container) {
         const { limitCores, usageUsec } = await readCgroupCpu();
-        const before = previousCgroup;
-        const at = now();
-        previousCgroup = usageUsec === null ? null : { usageUsec, at };
+        const usage = cgroupUsage(usageUsec);
         if (limitCores !== null) {
-          const total = before && usageUsec !== null
-            ? limitedCpuUsage(before.usageUsec, usageUsec, at - before.at, limitCores)
+          const total = usage
+            ? limitedCpuUsage(usage.before.usageUsec, usage.usageUsec, usage.at - usage.before.at, limitCores)
             : null;
           if (total === null) return unavailable('failed');
           // Per-core bars would show the host's cores, not the container's share.
@@ -129,7 +137,7 @@ export const createCpuMemCollector = (platform: Platform, container: boolean, no
         };
       }
       if (platform === 'darwin') {
-        const [vm, swapUsage] = await Promise.all([run(['/usr/bin/vm_stat', 'vm_stat'], []), readSwap()]);
+        const [vm, swapUsage] = await Promise.all([vmStat(), readSwap()]);
         if (!vm.ok) return unavailable(vm.missing ? 'tool-missing' : 'failed', 'vm_stat');
         const used = parseVmStat(vm.stdout);
         if (used === null) return unavailable('failed');

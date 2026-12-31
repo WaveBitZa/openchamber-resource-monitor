@@ -2,6 +2,7 @@ import { SAMPLE_INTERVAL_MS, type Stats } from '../shared/stats.ts';
 import { readStats } from './read-stats.ts';
 
 export const MAX_BACKOFF_MS = 10_000;
+const SHORTEST_PAUSE_MS = 10;
 /** Host timeouts in a row before the frame admits the service is gone. */
 export const TIMEOUTS_BEFORE_FAILED = 3;
 
@@ -17,6 +18,9 @@ export type PollerDeps = {
   request: () => Promise<{ status: number; body: string }>;
   onState: (state: PollState) => void;
   visible: () => boolean;
+  /** The pace the user chose. */
+  interval: () => number;
+  now: () => number;
   schedule: (fn: () => void, ms: number) => () => void;
 };
 
@@ -65,6 +69,7 @@ export const createPoller = (deps: PollerDeps): Poller => {
     // A hidden frame does not measure; `visibilitychange` asks again.
     if (!deps.visible()) return;
     inFlight = true;
+    const askedAt = deps.now();
     void deps.request().then(
       (response) => {
         inFlight = false;
@@ -84,7 +89,8 @@ export const createPoller = (deps: PollerDeps): Poller => {
           blocked = false;
           deps.onState({ kind: 'ready', stats });
         }
-        next(SAMPLE_INTERVAL_MS);
+        // From question to question; a slow connection still gets a breather.
+        next(Math.max(SHORTEST_PAUSE_MS, deps.interval() - (deps.now() - askedAt)));
       },
       (error: unknown) => {
         inFlight = false;

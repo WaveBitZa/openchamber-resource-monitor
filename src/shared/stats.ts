@@ -94,17 +94,43 @@ export type Stats = {
   diskSpeeds: Record<string, DiskSpeed>;
   /** `null` while nobody asked for details or before the first reading. */
   programs: ProgramStats | Unavailable | null;
-  /** Oldest first, one point per sample, at most `HISTORY_LENGTH`. */
+  /** Oldest first, spaced and capped as `historyShape` says. */
   history: { cpu: (number | null)[]; memory: (number | null)[]; gpu: (number | null)[]; disk: (number | null)[] };
   warnings: Warning[];
 };
 
+/** How often everything is measured, unless the user chose otherwise in Settings. */
 export const SAMPLE_INTERVAL_MS = 2_000;
-export const HISTORY_LENGTH = 60;
+export const FASTEST_INTERVAL_MS = 50;
+export const SLOWEST_INTERVAL_MS = 10_000;
+/** The setting's id in `package.json`; its values are milliseconds. */
+export const INTERVAL_SETTING = 'update-interval';
+
+export const intervalFrom = (value: string | null | undefined): number => {
+  const ms = Number(value);
+  if (!value || !Number.isFinite(ms)) return SAMPLE_INTERVAL_MS;
+  return Math.min(SLOWEST_INTERVAL_MS, Math.max(FASTEST_INTERVAL_MS, Math.round(ms)));
+};
+
+/**
+ * The charts hold 60 readings, but never less than 30 seconds: at 50 ms they
+ * would otherwise race by in three. More points than pixels are no use, so
+ * fast readings share one.
+ */
+export const historyShape = (intervalMs: number): { every: number; length: number } => {
+  const window = Math.max(60 * intervalMs, 30_000);
+  const length = Math.min(150, Math.ceil(window / intervalMs));
+  return { every: window / length, length };
+};
+
+/** Loads and speeds are averaged over at least this long; over 50 ms the system's own counters are too coarse. */
+export const AVERAGE_MS = 250;
+/** Sources that start a program are asked no more often than this. */
+export const COSTLY_INTERVAL_MS = 500;
 export const IDLE_STOP_MS = 30_000;
 export const DISK_INTERVAL_MS = 30_000;
-/** Listing every process is the dearest reading; every other tick is enough. */
-export const PROGRAMS_INTERVAL_MS = 4_000;
+/** Listing every process is the dearest reading: every other tick, and never more than once a second. */
+export const programsInterval = (intervalMs: number): number => Math.max(1_000, 2 * intervalMs);
 export const PROGRAMS_SHOWN = 5;
 /** Details stop this long after the last frame that asked for them. */
 export const DETAILS_STOP_MS = 6_000;
