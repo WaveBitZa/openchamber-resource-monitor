@@ -9,7 +9,7 @@ It continues [System Monitor](https://github.com/fuchs-alexander/openchamber-sys
   <img src="docs/section-disks.png" alt="The System section in the light theme with the disks tile open: free space, a bar and the read and write speed of every disk" width="280">
 </p>
 
-It lives in the **Work Status** panel, as the section **System**. Four tiles show how busy or full each part is, with a bar and a chart of the last two minutes. The bar turns yellow as a warning and red when it is almost full. Click a tile to open it, and open as many as you like:
+It lives in the **Work Status** panel, as the section **System**. Four tiles show how busy or full each part is, with a bar and a chart of the last two minutes. The bar turns yellow as a warning and red when it is almost full. Click a tile to open it. When the open tiles no longer fit, the one opened longest ago closes, so the section never scrolls:
 
 - **CPU**: the load of every thread, and the five busiest programs.
 - **Memory**: what is in use, swap, and the five programs using the most.

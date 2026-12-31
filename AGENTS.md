@@ -11,7 +11,7 @@ OpenChamber extension (SDK `@openchamber/sdk`, manifest in `package.json` → `o
 - `windows.ts`: one long-lived PowerShell helper that sleeps until it is asked a question on its standard input.
 - `src/frame/`: shared frame code: host wiring, poller, `/stats` boundary check, formatting, UI helpers.
 - `src/frame/tiles.ts`: the four tiles, each opening inside itself.
-- `src/status/`: the Work Status section, the whole interface. There is no rail panel or icon: the manifest leaves out `panel.entry` on purpose. OpenChamber lets the section grow to 480 px (320 px before about 2.7.3), then it scrolls; one open tile must fit in 480 px, also the CPU with 32 threads.
+- `src/status/`: the Work Status section, the whole interface. There is no rail panel or icon: the manifest leaves out `panel.entry` on purpose. OpenChamber lets the section grow to 480 px (320 px before about 2.7.3), then it would scroll, which the owner does not want: one open tile must fit in 480 px, also the CPU with 32 threads, and `tiles.ts` closes the oldest open tile when more do not fit.
 - The manifest's `statusSection.height` stays at 320 or less, or older OpenChamber versions refuse the package.
 - `src/i18n/messages.ts`: all 13 OpenChamber locales.
 - `test/`: `bun test`; `test/fixtures/` holds real tool output.

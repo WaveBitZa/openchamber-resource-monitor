@@ -1,5 +1,5 @@
 // Four full-width tiles, one under the other. Each opens inside itself, and
-// several can be open. This is all of the Work Status section.
+// as many stay open as fit. This is all of the Work Status section.
 import { mountProgress, type ProgressHandle } from '@openchamber/sdk/ui';
 
 import { format, type Messages } from '../i18n/messages.ts';
@@ -29,8 +29,10 @@ import {
   type WarningLevel,
 } from '../shared/stats.ts';
 
-// OpenChamber shows at most 480 px before the section scrolls. The sizes below
-// are set so that one open tile fits, also the CPU with 32 threads.
+/** OpenChamber gives a section no more than this; past it the content would scroll. */
+const MAX_HEIGHT = 480;
+
+// The sizes below are set so that one open tile fits in MAX_HEIGHT, also the CPU with 32 threads.
 export const TILES_CSS = `${SPARKLINE_CSS}
 .tile{border-radius:10px;overflow:hidden;background:color-mix(in srgb,var(--oc-fg) 4%,transparent)}
 .tile+.tile{margin-top:6px}
@@ -356,6 +358,7 @@ export const createTiles = (onToggle: (open: TileId[]) => void): TilesView => {
     button.addEventListener('click', () => {
       if (!open.delete(id)) open.add(id);
       draw();
+      closeUntilItFits();
       onToggle([...open]);
     });
     return [id, { node, button, value, title, side, fill, bar, graph, pane }];
@@ -363,6 +366,16 @@ export const createTiles = (onToggle: (open: TileId[]) => void): TilesView => {
   const containerNote = element('div', 'note');
   containerNote.style.marginBottom = '6px';
   containerNote.hidden = true;
+
+  /** The tile opened longest ago closes first; the last one stays, whatever its height. */
+  const closeUntilItFits = () => {
+    const root = containerNote.parentElement;
+    for (const id of [...open]) {
+      if (!root || open.size === 1 || root.getBoundingClientRect().height <= MAX_HEIGHT) return;
+      open.delete(id);
+      draw();
+    }
+  };
 
   const draw = () => {
     if (!latest) return;
@@ -394,10 +407,13 @@ export const createTiles = (onToggle: (open: TileId[]) => void): TilesView => {
     update: (context) => {
       latest = context;
       draw();
+      // A list that just got its programs, or a new disk, can make it too high.
+      closeUntilItFits();
     },
     setOpen: (ids) => {
       open = new Set(ids);
       draw();
+      closeUntilItFits();
     },
   };
 };

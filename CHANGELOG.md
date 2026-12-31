@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.1
+
+- No more scrollbar. OpenChamber gives a section at most 480 px, so when the open tiles no longer fit, the one opened longest ago closes.
+
 ## 2.2.0
 
 - New look: four full-width tiles that open inside themselves. Several can be open, and OpenChamber remembers which.

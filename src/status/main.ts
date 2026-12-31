@@ -7,7 +7,7 @@ import { createTiles, isTileId, TILES_CSS } from '../frame/tiles.ts';
 import { BASE_CSS, element, installStyle } from '../frame/ui.ts';
 
 installStyle(`${BASE_CSS}${TILES_CSS}
-html{background:transparent;overflow:hidden auto;scrollbar-width:thin}
+html{background:transparent;overflow:hidden auto;scrollbar-width:none}
 body{background:transparent}
 #root{container-type:inline-size;padding:2px 0 4px}
 `);
@@ -38,8 +38,9 @@ const host = startFrame(({ state, t, locale, retry }) => {
     root.replaceChildren(note);
     return;
   }
-  view.update({ stats: state.stats, t, locale, retry });
+  // On the page before the first drawing, because the tiles measure what fits.
   if (view.nodes[0]?.parentElement !== root) root.replaceChildren(...view.nodes);
+  view.update({ stats: state.stats, t, locale, retry });
 });
 
 void host.storage.get(OPEN_TILES).then((saved) => {
