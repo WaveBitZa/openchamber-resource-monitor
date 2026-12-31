@@ -175,6 +175,8 @@ describe('i18n', () => {
     expect(formatBytes(17.56 * 1024 ** 3, 'en')).toBe('17.6 GB');
     expect(formatBytes(512, 'en')).toBe('512 B');
     expect(formatPercent(47.4, 'en')).toBe('47%');
+    expect(formatPercent(14.24, 'en', 1)).toBe('14.2%');
+    expect(formatPercent(3, 'de', 1)).toBe('3,0\u00a0%');
     expect(formatDegrees(61.6, 'en')).toBe('62 °C');
     expect(formatSpeed(7.13 * 1024 ** 2, 'de')).toBe('7,1');
     expect(formatSpeed(412.6 * 1024 ** 2, 'en')).toBe('413');

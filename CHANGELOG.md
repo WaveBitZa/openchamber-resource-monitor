@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.0
+
+- The Work Status section shows everything the rail panel does: the four tiles, and the details of the one you click. Click the open tile again to close its details. The section remembers what was open.
+
 ## 2.0.0
 
 First release as Resource Monitor, continuing Alexander Fuchs' System Monitor 1.0.2.

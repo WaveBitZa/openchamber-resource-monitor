@@ -5,19 +5,20 @@ An [OpenChamber](https://github.com/openchamber/openchamber) extension that show
 It continues [System Monitor](https://github.com/fuchs-alexander/openchamber-system-monitor) by Alexander Fuchs, which is no longer maintained.
 
 <p>
-  <img src="docs/panel.png" alt="The panel with four tiles for CPU, memory, GPU and disks, and every CPU thread and the busiest programs below them" width="360">
-  <img src="docs/panel-disks.png" alt="The panel in the light theme with free space, read and write speed of every disk" width="360">
+  <img src="docs/section.png" alt="The System section in the Work Status panel: four tiles, every CPU thread and the busiest programs" width="270">
+  <img src="docs/panel.png" alt="The panel with four tiles for CPU, memory, GPU and disks, and every CPU thread and the busiest programs below them" width="300">
+  <img src="docs/panel-disks.png" alt="The panel in the light theme with free space, read and write speed of every disk" width="300">
 </p>
 
-- **Rail panel**: four tiles with a two-minute chart. Click one for the details below it:
+- **Work Status section**: four tiles with a two-minute chart. Click one for the details below it, click it again to close them:
   - **CPU**: the load of every thread, and the five busiest programs.
   - **Memory**: what is in use, swap, and the five programs using the most.
   - **GPU**: every card with its load, memory, temperature and power.
   - **Disks**: every disk with its free space, read and write speed.
-- **Work Status section**: four compact bars for CPU, memory, the busiest GPU and the fullest disk.
+- **Rail panel**: the same view with more room.
 - **Badge**: the rail icon counts active warnings for CPU, memory and GPU.
 - **Containers**: inside a Linux container it shows the container's CPU and memory limits, marked as *Container*.
-- **Light**: with the panel open it takes about 0.1 % of a 16-core PC, with only the Work Status section about 0.01 % (plus `nvidia-smi`, where there is an NVIDIA card).
+- **Light**: about 0.1 % of a 16-core PC while it is on screen (plus `nvidia-smi`, where there is an NVIDIA card), and nothing while it is not.
 - Follows the OpenChamber theme and language (all 13 OpenChamber locales).
 
 ## Install
@@ -67,7 +68,7 @@ The badge on the rail icon shows how many warnings are active. OpenChamber clear
 
 The panel runs in a sandboxed iframe that cannot read anything from the system. A small Node service in this package does the measuring. OpenChamber starts it with its own runtime, on `127.0.0.1` only, and passes the panel's requests through.
 
-The service only reads, and sends nothing anywhere. It runs these commands, depending on the system: `df`, `ioreg`, `vm_stat`, `sysctl`, `ps`, `nvidia-smi`, `powershell`. It measures only while a panel or the status section asks (every 2 seconds) and goes idle 30 seconds after the last request. Programs, disk speeds and the CPU temperature are only read while the panel itself is open.
+The service only reads, and sends nothing anywhere. It runs these commands, depending on the system: `df`, `ioreg`, `vm_stat`, `sysctl`, `ps`, `nvidia-smi`, `powershell`. It measures only while a panel or the status section asks (every 2 seconds) and goes idle 30 seconds after the last request.
 
 ## Known limits
 

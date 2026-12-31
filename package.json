@@ -1,6 +1,6 @@
 {
   "name": "openchamber-resource-monitor",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "OpenChamber extension that shows what keeps the machine busy: every CPU core, memory, GPU, disks, temperatures and the busiest programs.",
   "license": "MIT",
   "private": true,
@@ -32,7 +32,7 @@
       "statusSection": {
         "entry": "dist/status/index.html",
         "title": "System",
-        "height": 96
+        "height": 420
       },
       "service": {
         "entry": "dist/service/main.js",

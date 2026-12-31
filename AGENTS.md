@@ -7,10 +7,11 @@ OpenChamber extension (SDK `@openchamber/sdk`, manifest in `package.json` → `o
 - `src/shared/stats.ts`: the `/stats` contract, limits and thresholds. Both sides import it.
 - `src/service/`: the service. `main.ts` (HTTP on 127.0.0.1, token check), `sampler.ts` (2 s tick, 30 s idle stop, history, failure policy), `warnings.ts`, `env.ts` (platform, container).
 - `src/service/collectors/parse-*.ts`: **pure** parsers, text in, typed values out. `cpu-mem.ts`, `gpu.ts`, `disks.ts`, `details.ts`, `windows.ts` run the tools and call the parsers.
-- `details.ts`: programs, disk speeds and the CPU temperature. Measured only while the panel asks with `?details=1`; the status section never does.
+- `details.ts`: programs, disk speeds and the CPU temperature. Measured only while a frame asks with `?details=1`.
 - `windows.ts`: one long-lived PowerShell helper that sleeps until it is asked a question on its standard input.
 - `src/frame/`: shared frame code: host wiring, poller, `/stats` boundary check, formatting, UI helpers.
-- `src/panel/`, `src/status/`: the rail panel and the Work Status section.
+- `src/frame/tiles.ts`: the tiles and their details, drawn by both frames; `.compact` sets them tighter for the Work Status section.
+- `src/panel/`, `src/status/`: the rail panel and the Work Status section. The section is where people look, so everything must be there; OpenChamber lets it grow to 480 px.
 - `src/i18n/messages.ts`: all 13 OpenChamber locales.
 - `test/`: `bun test`; `test/fixtures/` holds real tool output.
 - `scripts/demo.ts`: invented values for the pictures in the README (`?demo` in the preview). Never take those pictures from a real machine.

@@ -18,7 +18,7 @@ The service measures and computes; the frames only draw. One service per OpenCha
 
 - First request primes the CPU baseline, waits 500 ms, measures, then ticks every 2 s.
 - 30 s without a request: stop, end helper processes, drop the history.
-- Programs (every 4 s), disk speeds and the CPU temperature (every 2 s) are "details": measured beside the tick, and only while the panel asks with `?details=1`. They stop 6 s after it closes.
+- Programs (every 4 s), disk speeds and the CPU temperature (every 2 s) are "details": measured beside the tick, and only while a frame asks with `?details=1`. They stop 6 s after the last frame closes.
 - Disks every 30 s. A failing source keeps its last value for two failures and reports `unavailable` on the third; anything unavailable is retried after 60 s.
 
 ## Sources

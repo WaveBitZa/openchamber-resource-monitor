@@ -5,7 +5,7 @@
 //
 // In the address: ?demo shows invented values (for the pictures in the README),
 // ?light the light theme, ?width=720 a wide panel, ?tile=disks another tile,
-// ?locale=de a language, ?only the panel alone, ?zoom=1.6 larger.
+// ?locale=de a language, ?only the panel alone, ?section the Work Status section alone, ?zoom=1.6 larger.
 //
 // A minimal stand-in for the host: it loads the built frames in sandboxed
 // iframes, answers the SDK handshake with a theme and locale, and passes
@@ -36,7 +36,7 @@ const page = `<!doctype html>
   .box{border:1px solid #8884;border-radius:12px;overflow:hidden}
   .box h3{margin:0;padding:8px 12px;font-size:12px;border-bottom:1px solid #8884}
   iframe{display:block;border:0;background:transparent}
-  #panel{width:360px;height:720px} #status{width:280px;height:96px;margin:8px 12px}
+  #panel{width:360px;height:720px} #status{width:250px;height:420px;margin:8px 12px}
   .controls{width:100%;display:flex;gap:8px} button{font:inherit}
 </style></head>
 <body class="dark">
@@ -65,14 +65,16 @@ let locale = query.get('locale') ?? 'en';
 document.body.className = mode;
 document.body.style.zoom = query.get('zoom') ?? '1';
 document.getElementById('panel').style.width = (query.get('width') ?? 360) + 'px';
-if (query.has('only')) { document.getElementById('controls').remove(); document.getElementById('work').remove(); }
+document.getElementById('status').style.width = (query.get('width') ?? 250) + 'px';
+const alone = query.has('only') || query.has('section');
+if (alone) { document.getElementById('controls').remove(); (query.has('only') ? document.getElementById('work') : document.getElementById('panel').parentElement).remove(); }
 const frames = [['panel', document.getElementById('panel')], ['status', document.getElementById('status')]].filter(([, frame]) => frame);
 const envelope = { channel: 'openchamber.sdk', v: 1 };
 const ready = (surface) => ({ ...envelope, type: 'ready', payload: {
   theme: { mode, tokens: themes[mode] }, locale, directory: null, session: null, surface,
   connection: { connected: false, account: null }, settings: {}, item: null } });
 const pushReady = () => { for (const [surface, frame] of frames) frame.contentWindow.postMessage(ready(surface), '*'); };
-if (!query.has('only')) document.getElementById('theme').onclick = () => { mode = mode === 'dark' ? 'light' : 'dark'; document.body.className = mode; pushReady(); };
+if (!alone) document.getElementById('theme').onclick = () => { mode = mode === 'dark' ? 'light' : 'dark'; document.body.className = mode; pushReady(); };
 addEventListener('message', async (event) => {
   const entry = frames.find(([, frame]) => frame.contentWindow === event.source);
   const message = event.data;
@@ -86,8 +88,8 @@ addEventListener('message', async (event) => {
     reply({ ok: true, payload: { status: response.status, body: await response.text() } });
     return;
   }
-  if (message.type === 'resize' && surface === 'status') frame.style.height = Math.min(320, Math.max(24, message.payload.height)) + 'px';
-  if (message.type === 'badge' && !query.has('only')) document.getElementById('badge').textContent = message.payload.count ? 'Badge: ' + message.payload.count : '';
+  if (message.type === 'resize' && surface === 'status') frame.style.height = Math.min(480, Math.max(24, message.payload.height)) + 'px';
+  if (message.type === 'badge' && !alone) document.getElementById('badge').textContent = message.payload.count ? 'Badge: ' + message.payload.count : '';
   reply({ ok: true });
 });
 </script></body></html>`;
