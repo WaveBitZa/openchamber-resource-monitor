@@ -7,7 +7,9 @@ import { createTiles, isTileId, TILES_CSS } from '../frame/tiles.ts';
 import { BASE_CSS, element, installStyle } from '../frame/ui.ts';
 
 installStyle(`${BASE_CSS}${TILES_CSS}
-html{background:transparent;overflow:hidden auto;scrollbar-width:none}
+/* OpenChamber's own style reserves room for a scrollbar, on hover too, and the tiles would change width. */
+html{background:transparent;overflow:hidden auto;scrollbar-width:none!important;scrollbar-gutter:auto!important}
+html::-webkit-scrollbar{display:none!important}
 body{background:transparent}
 #root{container-type:inline-size;padding:2px 0 4px}
 `);

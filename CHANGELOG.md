@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.3
+
+- The tiles keep their full width when the pointer moves over them.
+
 ## 2.2.2
 
 - The name comes first, with a symbol for the hardware, and all percentages line up on the right.
