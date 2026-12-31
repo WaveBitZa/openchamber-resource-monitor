@@ -3,7 +3,7 @@ import { readdir } from 'node:fs/promises';
 import { unavailable, type GpuDevice, type GpuStats, type Platform, type Unavailable } from '../../shared/stats.ts';
 import { readText, run } from './exec.ts';
 import { parseAmdCards, parseIoreg, parseNvidiaSmi, parseWindowsGpu, type AmdCard } from './parse-gpu.ts';
-import { createGpuLoop, NVIDIA_SMI_WIN32 } from './windows.ts';
+import { createGpuLoop, NVIDIA_SMI_WIN32, nvidiaEnv } from './windows.ts';
 
 const NVIDIA_ARGS = ['--query-gpu=name,utilization.gpu,memory.used,memory.total', '--format=csv,noheader,nounits'];
 const WINDOWS_FIRST_SAMPLE_MS = 8_000;
@@ -19,8 +19,8 @@ const found = (devices: GpuDevice[]): GpuStats | Unavailable =>
 
 type NvidiaResult = { devices: GpuDevice[] } | { missing: boolean };
 
-const readNvidia = async (commands: string[]): Promise<NvidiaResult> => {
-  const result = await run(commands, NVIDIA_ARGS);
+const readNvidia = async (commands: string[], env?: NodeJS.ProcessEnv): Promise<NvidiaResult> => {
+  const result = await run(commands, NVIDIA_ARGS, undefined, env);
   if (!result.ok) return { missing: result.missing };
   return { devices: parseNvidiaSmi(result.stdout) };
 };
@@ -70,11 +70,18 @@ export const createGpuCollector = (platform: Platform): GpuCollector => {
   if (platform === 'win32') {
     const loop = createGpuLoop();
     let useNvidia = true;
+    let nvidiaWorks = false;
     return {
       read: async () => {
         if (useNvidia) {
-          const nvidia = await readNvidia(NVIDIA_SMI_WIN32);
-          if ('devices' in nvidia && nvidia.devices.length > 0) return { status: 'ok', devices: nvidia.devices };
+          const nvidia = await readNvidia(NVIDIA_SMI_WIN32, nvidiaEnv());
+          if ('devices' in nvidia && nvidia.devices.length > 0) {
+            nvidiaWorks = true;
+            loop.stop();
+            return { status: 'ok', devices: nvidia.devices };
+          }
+          // One slow or failed answer from a working driver is no reason to start the loop.
+          if (nvidiaWorks) return unavailable('failed', 'nvidia-smi');
           // Without an NVIDIA driver, stop asking until the sampler restarts.
           if ('missing' in nvidia && nvidia.missing) useNvidia = false;
         }
@@ -85,6 +92,7 @@ export const createGpuCollector = (platform: Platform): GpuCollector => {
       },
       stop: () => {
         useNvidia = true;
+        nvidiaWorks = false;
         loop.stop();
       },
     };

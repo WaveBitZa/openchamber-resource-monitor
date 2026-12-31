@@ -5,7 +5,7 @@ import { cpuUsage, limitedCpuUsage, parseCfsQuota, parseCpuMax, parseCpuStatUsag
 import { darwinDisks, linuxDisks, parseDf, parseWindowsDisks } from '../src/service/collectors/parse-disks.ts';
 import { parseAmdCards, parseIoreg, parseNvidiaSmi, parseWindowsGpu } from '../src/service/collectors/parse-gpu.ts';
 import { parseCgroupMemory, parseMeminfo, parseSwapUsage, parseVmStat } from '../src/service/collectors/parse-memory.ts';
-import { powerShellEnv } from '../src/service/collectors/windows.ts';
+import { nvidiaEnv, powerShellEnv } from '../src/service/collectors/windows.ts';
 import { looksLikeContainer } from '../src/service/env.ts';
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
@@ -213,5 +213,17 @@ describe('windows environment', () => {
   test('an existing module path is kept, whatever its case', () => {
     const source = { PSMODULEPATH: 'C:\\Mine' };
     expect(powerShellEnv(source)).toBe(source);
+  });
+});
+
+describe('nvidia-smi environment', () => {
+  test('gets ProgramFiles, which OpenChamber does not pass on', () => {
+    expect(nvidiaEnv({ SystemDrive: 'D:', PATH: 'x' })).toEqual({ SystemDrive: 'D:', PATH: 'x', ProgramFiles: 'D:\\Program Files' });
+    expect(nvidiaEnv({}).ProgramFiles).toBe('C:\\Program Files');
+  });
+
+  test('keeps an environment that has it, whatever its case', () => {
+    const source = { PROGRAMFILES: 'E:\\Programs' };
+    expect(nvidiaEnv(source)).toBe(source);
   });
 });

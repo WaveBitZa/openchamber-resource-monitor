@@ -22,6 +22,17 @@ export const powerShellEnv = (source: NodeJS.ProcessEnv = process.env): NodeJS.P
   return hasModulePath ? source : { ...source, PSModulePath: '' };
 };
 
+/**
+ * OpenChamber's minimal environment has no `ProgramFiles` either. Without it
+ * nvidia-smi exits with "Failed to initialize NVML: Unknown Error", and every
+ * NVIDIA machine falls back to the far more expensive counter loop below.
+ */
+export const nvidiaEnv = (source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv => {
+  const entry = (wanted: string) => Object.entries(source).find(([name]) => name.toUpperCase() === wanted)?.[1];
+  if (entry('PROGRAMFILES')) return source;
+  return { ...source, ProgramFiles: `${entry('SYSTEMDRIVE') ?? 'C:'}\\Program Files` };
+};
+
 export const runPowerShell = (script: string, timeout?: number): Promise<ExecResult> =>
   run(POWERSHELL, [...POWERSHELL_ARGS, script], timeout, powerShellEnv());
 
