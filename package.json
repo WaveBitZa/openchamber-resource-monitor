@@ -1,5 +1,5 @@
 {
-  "name": "openchamber-system-pulse",
+  "name": "openchamber-resource-monitor",
   "version": "2.0.0",
   "description": "OpenChamber extension that shows what keeps the machine busy: every CPU core, memory, GPU, disks, temperatures and the busiest programs.",
   "license": "MIT",
@@ -7,7 +7,7 @@
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "https://github.com/WaveBitZa/openchamber-system-pulse.git"
+    "url": "https://github.com/WaveBitZa/openchamber-resource-monitor.git"
   },
   "scripts": {
     "build": "bun scripts/build.ts",
@@ -24,8 +24,8 @@
     },
     "contributes": {
       "panel": {
-        "id": "system-pulse",
-        "name": "System Pulse",
+        "id": "resource-monitor",
+        "name": "Resource Monitor",
         "icon": "icon.svg",
         "entry": "dist/panel/index.html"
       },

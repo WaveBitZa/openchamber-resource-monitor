@@ -1,4 +1,4 @@
-# System Pulse for OpenChamber
+# Resource Monitor for OpenChamber
 
 An [OpenChamber](https://github.com/openchamber/openchamber) extension that shows what keeps the machine running OpenChamber busy: every CPU thread, memory, GPU, disks, temperatures and the busiest programs.
 
@@ -25,12 +25,12 @@ It continues [System Monitor](https://github.com/fuchs-alexander/openchamber-sys
 You need OpenChamber 2.0.1 or newer, on desktop or web. VS Code and mobile do not load extensions.
 
 1. Open **Settings → Extensions**.
-2. Paste `https://github.com/WaveBitZa/openchamber-system-pulse` and click **add**.
+2. Paste `https://github.com/WaveBitZa/openchamber-resource-monitor` and click **add**.
 3. Allow the local service when asked (see below for why).
 
 It has its own id, so it can stand beside the old System Monitor. Remove that one when you no longer need it.
 
-OpenChamber offers an **Update** button when a newer version is published here. To pin a version, add it to the URL: `…/openchamber-system-pulse#v2.0.0`.
+OpenChamber offers an **Update** button when a newer version is published here. To pin a version, add it to the URL: `…/openchamber-resource-monitor#v2.0.0`.
 
 ## What it measures, and where
 

@@ -5,7 +5,7 @@
 //
 // In the address: ?demo shows invented values (for the pictures in the README),
 // ?light the light theme, ?width=720 a wide panel, ?tile=disks another tile,
-// ?locale=de a language, ?only the panel alone.
+// ?locale=de a language, ?only the panel alone, ?zoom=1.6 larger.
 //
 // A minimal stand-in for the host: it loads the built frames in sandboxed
 // iframes, answers the SDK handshake with a theme and locale, and passes
@@ -29,7 +29,7 @@ process.on('exit', () => service.kill());
 process.on('SIGINT', () => process.exit(0));
 
 const page = `<!doctype html>
-<html><head><meta charset="utf-8"><title>System Pulse preview</title>
+<html><head><meta charset="utf-8"><title>Resource Monitor preview</title>
 <style>
   body{margin:0;padding:20px;font:13px -apple-system,system-ui,sans-serif;display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap}
   body.dark{background:#120f0e;color:#ebe7dc} body.light{background:#fdfcfa;color:#262521}
@@ -44,7 +44,7 @@ const page = `<!doctype html>
     <button id="theme">Toggle theme</button>
     <span id="badge"></span>
   </div>
-  <div class="box"><h3>System Pulse</h3><iframe id="panel" sandbox="allow-scripts" src="/panel.html"></iframe></div>
+  <div class="box"><h3>Resource Monitor</h3><iframe id="panel" sandbox="allow-scripts" src="/panel.html"></iframe></div>
   <div class="box" id="work"><h3>System</h3><iframe id="status" sandbox="allow-scripts" src="/dist/status/index.html"></iframe></div>
 <script>
 const query = new URLSearchParams(location.search);
@@ -63,6 +63,7 @@ const themes = {
 let mode = query.has('light') ? 'light' : 'dark';
 let locale = query.get('locale') ?? 'en';
 document.body.className = mode;
+document.body.style.zoom = query.get('zoom') ?? '1';
 document.getElementById('panel').style.width = (query.get('width') ?? 360) + 'px';
 if (query.has('only')) { document.getElementById('controls').remove(); document.getElementById('work').remove(); }
 const frames = [['panel', document.getElementById('panel')], ['status', document.getElementById('status')]].filter(([, frame]) => frame);
@@ -120,4 +121,4 @@ Bun.serve({
   },
 });
 
-console.log(`System Pulse preview on http://127.0.0.1:${port}`);
+console.log(`Resource Monitor preview on http://127.0.0.1:${port}`);

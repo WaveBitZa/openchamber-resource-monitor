@@ -349,6 +349,7 @@ startFrame(({ state, t, locale, retry }) => {
       tile.node.title = face.level && id !== 'disks' ? warningTexts[id] : '';
       tile.title.textContent = face.title;
       tile.side.textContent = face.side;
+      tile.side.title = face.side;
       tile.value.textContent = face.value;
       tile.value.className = `tile-value${face.level ? ` ${face.level}` : ''}`;
       tile.graph.replaceChildren(...(face.history.some((point) => point !== null)

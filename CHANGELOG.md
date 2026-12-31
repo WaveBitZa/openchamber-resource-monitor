@@ -2,7 +2,7 @@
 
 ## 2.0.0
 
-First release as System Pulse, continuing Alexander Fuchs' System Monitor 1.0.2.
+First release as Resource Monitor, continuing Alexander Fuchs' System Monitor 1.0.2.
 
 - New panel: four tiles for CPU, memory, GPU and disks. Click one for its details.
 - New: the programs using the most CPU and memory, with the processes of one program counted together.
