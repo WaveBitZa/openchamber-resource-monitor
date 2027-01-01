@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.2
+
+- Memory is no longer shown twice: the tile's top line now says how much is used of the total, and the second memory bar inside the tile is gone.
+
 ## 2.3.1
 
 - The update speed now also holds when OpenChamber is open in a second window or on another device. A window that was open before the change kept asking for the old speed and slowed the others down to it. All windows now follow the saved setting, without reloading.

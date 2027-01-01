@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { diskName, formatBytes, formatDegrees, formatPercent, formatSpeed } from '../src/frame/format.ts';
+import { diskName, formatBytes, formatDegrees, formatPercent, formatSpeed, usedOfTotalTexts } from '../src/frame/format.ts';
 import { createPoller, TIMEOUTS_BEFORE_FAILED, type PollState } from '../src/frame/poller.ts';
 import { isStats, readStats } from '../src/frame/read-stats.ts';
 import { format, LOCALES, messagesFor, resolveLocale } from '../src/i18n/messages.ts';
@@ -196,6 +196,9 @@ describe('i18n', () => {
     expect(formatBytes(17.56 * 1024 ** 3, 'en', true)).toBe('18 GB');
     expect(formatBytes(3.21 * 1024 ** 3, 'en', true)).toBe('3.2 GB');
     expect(formatBytes(512, 'en')).toBe('512 B');
+    const gib = 1024 ** 3;
+    expect(usedOfTotalTexts(24.8 * gib, 31.9 * gib, messagesFor('en'), 'en')).toEqual(['24.8 GB of 31.9 GB', '24.8 of 31.9 GB', '25 of 32 GB', '25/32 GB']);
+    expect(usedOfTotalTexts(0.5 * gib, 2 * gib, messagesFor('en'), 'en')[1]).toBe('512 MB of 2.0 GB');
     expect(formatPercent(47.4, 'en')).toBe('47%');
     expect(formatPercent(14.24, 'en', 1)).toBe('14.2%');
     expect(formatPercent(3, 'de', 1)).toBe('3,0\u00a0%');

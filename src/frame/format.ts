@@ -15,6 +15,23 @@ export const formatBytes = (bytes: number, locale: string, short = false): strin
   return `${new Intl.NumberFormat(locale, { maximumFractionDigits: digits, minimumFractionDigits: digits }).format(value)} ${UNITS[unit]}`;
 };
 
+/** "24.8 GB of 31.9 GB", then the same in ever less room. */
+export const usedOfTotalTexts = (used: number, total: number, t: Messages, locale: string): string[] => {
+  const texts = (short: boolean) => {
+    const [left, right] = [formatBytes(used, locale, short), formatBytes(total, locale, short)];
+    const unit = right.slice(right.lastIndexOf(' '));
+    return { left, right, bare: left.endsWith(unit) ? left.slice(0, -unit.length) : left };
+  };
+  const full = texts(false);
+  const short = texts(true);
+  return [
+    format(t.usedOfTotal, { used: full.left, total: full.right }),
+    format(t.usedOfTotal, { used: full.bare, total: full.right }),
+    format(t.usedOfTotal, { used: short.bare, total: short.right }),
+    `${short.bare}/${short.right}`,
+  ];
+};
+
 export const formatPercent = (value: number, locale: string, digits = 0): string =>
   new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: digits, minimumFractionDigits: digits })
     .format(Number(value.toFixed(digits)) / 100);

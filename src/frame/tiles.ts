@@ -12,6 +12,7 @@ import {
   formatNumber,
   formatPercent,
   formatSpeed,
+  usedOfTotalTexts,
 } from './format.ts';
 import type { FrameContext } from './host.ts';
 import { sparkline, SPARKLINE_CSS } from './sparkline.ts';
@@ -39,6 +40,8 @@ export const TILES_CSS = `${SPARKLINE_CSS}
 .face:focus-visible{outline:1px solid var(--oc-muted);outline-offset:-1px}
 .face-top{display:grid;grid-template-columns:15px auto minmax(0,1fr) auto 11px;gap:6px;align-items:center;height:22px;padding:0 9px 0 10px}
 .symbol{width:15px;height:15px;fill:none;stroke:var(--oc-muted);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+/* Digits of equal width, so that the text that fits does not change with every reading. */
+.side,.value{font-variant-numeric:tabular-nums}
 .name-of{font-size:13.5px;font-weight:600;white-space:nowrap}
 .value{font-size:16px;font-weight:600;line-height:1.2;text-align:right;white-space:nowrap}
 .side{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--oc-muted);font-size:11.5px}
@@ -95,7 +98,7 @@ const CORES_WITH_NUMBERS = 64;
 type TileFace = {
   title: string;
   value: string;
-  /** Small text after the name: a temperature, what is free. Longest first; the first that fits is shown. */
+  /** Small text after the name: a temperature, what is used or free. Longest first; the first that fits is shown. */
   side: string[];
   /** How full or busy, for the bar; `null` hides it. */
   percent: number | null;
@@ -128,11 +131,13 @@ const faceOf = (id: TileId, stats: Stats, t: Messages, locale: string): TileFace
   }
   if (id === 'memory') {
     if (memory.status !== 'ok') return missingFace(t.memory, memory, t);
+    const amounts = usedOfTotalTexts(memory.used, memory.total, t, locale);
     return {
       title: t.memory,
       value: formatPercent(memoryPercent(memory) ?? 0, locale),
-      side: [format(t.freeSpace, { n: formatBytes(memory.total - memory.used, locale) }), ''],
+      side: [...amounts, ''],
       percent: memoryPercent(memory),
+      hint: `${t.memory}: ${amounts[0]}`,
       history: history.memory,
     };
   }
@@ -235,21 +240,19 @@ const cpuPane = (stats: Stats, t: Messages, locale: string): HTMLElement[] => {
 const memoryPane = (stats: Stats, t: Messages, locale: string): HTMLElement[] => {
   const { memory } = stats;
   if (memory.status !== 'ok') return [unavailableLine(memory, t)];
-  const amounts = (used: number, total: number) =>
-    format(t.usedOfTotal, { used: formatBytes(used, locale), total: formatBytes(total, locale) });
-  const meters = element('div', 'device');
-  createMeter(meters).update({
-    label: t.memory, percent: memoryPercent(memory), value: amounts(memory.used, memory.total), level: levelForPercent(memoryPercent(memory) ?? 0),
-  });
+  // The tile itself already says how much memory is used.
+  const swap: HTMLElement[] = [];
   if (memory.swapTotal !== null && memory.swapUsed !== null) {
-    createMeter(meters).update({
+    const node = element('div', 'device');
+    createMeter(node).update({
       label: t.swap,
       percent: memory.swapTotal > 0 ? (memory.swapUsed / memory.swapTotal) * 100 : 0,
-      value: amounts(memory.swapUsed, memory.swapTotal),
+      value: format(t.usedOfTotal, { used: formatBytes(memory.swapUsed, locale), total: formatBytes(memory.swapTotal, locale) }),
       level: null,
     });
+    swap.push(node);
   }
-  return [meters, ...programsList(stats, 'memory', t, locale)];
+  return [...swap, ...programsList(stats, 'memory', t, locale)];
 };
 
 const gpuPane = (stats: Stats, t: Messages, locale: string): HTMLElement[] => {

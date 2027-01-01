@@ -74,7 +74,7 @@ const en: Messages = {
 
 const de: Messages = {
   cpu: 'CPU',
-  memory: 'Arbeitsspeicher',
+  memory: 'Speicher',
   swap: 'Swap',
   gpu: 'GPU',
   disks: 'Laufwerke',
